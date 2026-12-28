@@ -1,0 +1,10 @@
+Not run or known failing for this package:
+- BENCH AND ENGINE: 0.0.10 was never run on a real ECU, a bench or an engine; for the 0.0.9 changes no such test is recorded either
+- Tuning Wizard 0.0.10 against a real ECU
+- Keil comparison of the draft maps: run on 0.0.10-test1, which differs only in its version text; three cold starts were repeated on 0.0.10
+- Emulator tests run on 0.0.10-test1 and not repeated on this binary: crank path spike cases, scheduler regressions (fuel, load, gap, race, tuning)
+- Foreground boot at 250 rpm: runs without faults, but the time limit of the test is too short to count 12 turns
+- Known failing, the same on 0.0.9: tests/test_iac_hold.py, tests/test_lifecycle_target.py, tests/test_audit_target.py
+- Known failing, the same on 0.0.9: tests/test_foreground_target.py stops at the brief DEADLINE inhibit after boot (verification/foreground_image shows the boot without that stop)
+- Known failing, the same on 0.0.9: tests/test_oem_scheduler_faults.py (all four parts), pending_capture in tests/test_output_closure_target.py, case_lost_request in tests/test_crank_repair_target.py
+- Known failing, the same on 0.0.9: the noise cases of tests/test_scheduler_regressions.py, which also stop tests/test_engine_target.py

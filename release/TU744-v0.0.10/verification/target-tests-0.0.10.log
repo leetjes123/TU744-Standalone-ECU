@@ -1,0 +1,34 @@
+== fuel_target: rc=0
+PASS 32 linked C167 fuel/AE cases: VE, multiplicative enrichment, wrap, saturation, neutral recovery
+== knock_target: rc=0
+PASS linked C166 knock: 2024 detector cases, 1024 voltage conversions, global advance and serialized monitor
+== knock_boot_target: rc=0
+PASS knock IC boot: 5 identical pin states; standalone hold 16.040 ms vs OEM 16.042 ms (Keil; emulator 25.562 ms); release 0.3 us; BF2 matches ROM for 0..19 kHz
+== oem_scheduler_target: rc=0
+{'rpm': 4000, 'dwell_us': 3000, 'traffic': True, 'pulse_us': 1000, 'origin': 65520, 'advance10': -100, 'cranking': False, 'revolutions': 6, 'instructions': 94954, 'inhibits': 0, 'tooth': 31, 'state': 
+== crank_first_fire_target: rc=0
+3 cases, 0 with a sync loss
+== flash_target: rc=0
+PASS 30 linked stock flash HAL cases; RAM-only commands, both slots, DQ5 failures, timeout reset and bounds
+== fwupdate_target: rc=0
+PASS 13 linked firmware-update handler cases; LRE-B4 wire protocol, erase/program in RAM only, status and page sums
+== reset_target: rc=0
+PASS 24 Keil reset-vector/startup cases with dirty RAM and initialization preservation
+== faults_target: rc=0
+PASS 6 linked C166 sensor fault cases: measured rail/stale values, DTC recording, uninhibited plans
+== timing_target: rc=0
+{'rpm': 4000, 'dwell_us': 3000, 'traffic': True, 'pulse_us': 1000, 'origin': 65520, 'advance10': -100, 'cranking': False, 'revolutions': 6, 'instructions': 94954, 'inhibits': 0, 'tooth': 31, 'state': 
+== protocol: rc=0
+PASS compact live frame version 4 idle/sync detail and version 3 compatibility
+== crank_rest: rc=0
+crank case_low_rpm: ok [77s]
+crank case_one_gap_sync: ok [6s]
+crank case_stall: ok [7s]
+crank case_repeated: ok [7s]
+crank case_two_counts: ok [6s]
+crank case_wrong_wheel: ok [6s]
+== closure_rest: rc=0
+closure torn_snapshot: ok [10s]
+closure changing_speed: ok [23s]
+closure feedback_absent True: ok [12s]
+closure feedback_absent False: ok [11s]

@@ -1,0 +1,20 @@
+{
+  "ecu_name": "TU744",
+  "firmware_version": "0.0.10",
+  "profile": "stock-95080",
+  "target": "TU5JP Bosch M7.4.4, stock M95080",
+  "engine_outputs_enabled": true,
+  "special_test_behavior": false,
+  "flash_bytes": 524288,
+  "tune_slot": 0,
+  "tune_offset": "0x50020",
+  "calibration_schema": 5,
+  "base_firmware_sha256": "2b28ba4229f71bc23f6c8472afc5ddcad17fa1a5cabfcfff30c315aea2f9f2d6",
+  "binary_sha256": "8eb941d5544ce9b5ee6da3264c1d7cb1669cfcd8066f8916245dfb7d5da25dbd",
+  "hex_sha256": "b37e766baf0961e506439228793a43fb9eac07676148c58e1e2a2c8e1a0111b3",
+  "tune_sha256": "ae649ea3d9364a9604b289e8799fa2ca103459c4359cf35b602b5db0b7a52ef6",
+  "native_calibration_validation": true,
+  "hex_bin_roundtrip": true,
+  "physical_hardware_validation": false,
+  "ecu_programming_performed": false
+}

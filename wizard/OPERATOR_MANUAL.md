@@ -282,9 +282,9 @@ preserves graph settings and does not interrupt an active CSV recording.
 Unavailable or stale live data is not shown as fresh. A lost connection requires
 reconnecting; live tuning does not resume automatically.
 
-## Settings after the stock ROM (firmware 0.0.10-test1)
+## Settings after the stock ROM (firmware 0.0.10)
 
-These settings need firmware 0.0.10-test1 or later. In older tunes they are all
+These settings need firmware 0.0.10 or later. In older tunes they are all
 zero and off. Fill the tables before you turn a switch on; the ECU refuses a
 switch whose table or RPM axis is empty. An axis of only zeros can be filled
 from the last point back to the first.
