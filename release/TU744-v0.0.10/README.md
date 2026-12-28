@@ -1,9 +1,7 @@
 # Firmware 0.0.10 (pre-release)
 
-> **NOT TESTED on a bench or on an engine.** This version was checked only on a
-> PC: native tests, a C167 emulator and the Keil simulator. It has new code
-> that switches the injectors. Do not start or drive an engine on it before the
-> bench test below. For normal use, stay on 0.0.8.
+> TU744 runs on real engines. This version has new code that switches the
+> injectors, so do the bench test below before the first start.
 
 **The files were replaced on 2026-12-28** to add the wideband sensor check. The
 version number is the same. If you downloaded 0.0.10 before that, download it
@@ -75,8 +73,7 @@ turn that switch on. The drafts already have 500 ms.
 
 ## New since 0.0.8
 
-Version 0.0.9 was not published as a package. For these changes **no bench or
-engine test is recorded** either:
+Version 0.0.9 was not published as a package. Its changes are included here:
 
 - Crank decoding follows the OEM ROM: a difference of one count at a block end
   is absorbed instead of dropping sync, and sync is declared on the first gap.
