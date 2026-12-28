@@ -501,12 +501,23 @@ static void trim_event(DiagnosticMonitors *m, OemDtcState *events, const u8 *cal
     ingest(m, events, cal, 0x27U, MONITOR_FAIL, subtype);
 }
 
+/* A sensor that does not switch may be at fault only while the mixture should
+   be at the switch point: target AFR stoichiometric, trim allowed apart from
+   the sensor itself, no enrichment. A cold sensor first gets O2_HEAT_MS. */
+static u8 switching_expected(u32 now, const u8 *cal) {
+    const Controls *s = &ecu.control;
+    return (u8)(s->trim_allowed && s->mode == ENGINE_RUNNING &&
+                s->target_afr == get16(cal + CAL_STOICH) &&
+                s->warmup <= O2_FAULT_ENRICH && s->afterstart <= O2_FAULT_ENRICH &&
+                (s->oxygen_known || now - s->running_at >= O2_HEAT_MS));
+}
+
 static void narrowband_events(DiagnosticMonitors *m, OemDtcState *events,
                               const u8 *cal, u32 now) {
     u16 mv = ecu.sensors.oxygen_mv;
     u16 activity_ms = get16(cal + CAL_DTC_O2_ACTIVITY_MS);
     u16 slow_ms = get16(cal + CAL_DTC_O2_SLOW_MS);
-    u8 side, active;
+    u8 side, active, at_limit, lean, rich;
     if (cal[0x600]) {
         mode_unavailable(m, events, 0x2DU);
         mode_unavailable(m, events, 0x3FU);
@@ -526,9 +537,12 @@ static void narrowband_events(DiagnosticMonitors *m, OemDtcState *events,
         ingest(m, events, cal, 0x2DU, MONITOR_FAIL, 1U);
         return;
     }
-    side = mv > (u16)cal[0x8C4] * 5U ? 2U :
-           (mv < (u16)cal[0x8C3] * 5U ? 1U : m->o2_side);
-    active = (u8)(ecu.control.trim_enabled && ecu.control.mode == ENGINE_RUNNING);
+    /* With the sensor check on, a switch must cross the whole silent window:
+       noise on the bias voltage is not activity. */
+    lean = cal[cal[CAL_O2_DROP] ? CAL_O2_SILENT_LOW : 0x8C3U];
+    rich = cal[cal[CAL_O2_DROP] ? CAL_O2_SILENT_HIGH : 0x8C4U];
+    side = mv > (u16)rich * 5U ? 2U : (mv < (u16)lean * 5U ? 1U : m->o2_side);
+    active = switching_expected(now, cal);
     if (side && side != m->o2_side) {
         if (m->o2_last_cross_at) {
             u32 elapsed = now - m->o2_last_cross_at;
@@ -540,7 +554,12 @@ static void narrowband_events(DiagnosticMonitors *m, OemDtcState *events,
         m->o2_crossings++;
         m->o2_side = side;
     }
-    if (!m->o2_window_at)
+    /* A live sensor on one side is not at fault until the trim has nothing
+       left to give: it may need seconds to bring the mixture there. */
+    at_limit = (u8)(!ecu.control.trim_enabled ||
+                    ecu.control.applied_trim >= (u16)((u16)cal[0x731] * 8U) ||
+                    ecu.control.applied_trim <= (u16)((u16)cal[0x732] * 8U));
+    if (!m->o2_window_at || (!m->o2_crossings && ecu.control.oxygen_ready && !at_limit))
         m->o2_window_at = now;
     if (active && now - m->o2_window_at >= activity_ms) {
         ingest(m, events, cal, 0x45U,
@@ -552,6 +571,7 @@ static void narrowband_events(DiagnosticMonitors *m, OemDtcState *events,
     } else if (!active) {
         m->o2_crossings = 0;
         m->o2_window_at = now;
+        m->o2_last_cross_at = 0; /* time off target is not a slow response */
     }
     m->o2_last_mv = mv;
 }

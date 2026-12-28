@@ -48,6 +48,13 @@ static volatile u8 SYSTEM_RAM completed_missing[2], completed_fallback[2];
 static volatile u8 SYSTEM_RAM feedback_bad[2], completed_bad[2];
 static volatile u8 SYSTEM_RAM injector_phase[4];
 static u16 SYSTEM_RAM injector_end[4], injector_epoch[4];
+/* 0 = a pulse up to 25 ms, ended by the first match of its end compare. A
+   longer one (cranking only) counts the matches still due: T7 wraps every
+   52 ms and all but the last pass with the pin toggle disabled. */
+static u8 SYSTEM_RAM injector_rounds[4];
+/* The end of a long pulse keeps clear of its start edge, whose service would
+   otherwise miss the first match and add a whole round. */
+#define INJECTOR_ROUND_MIN 512U
 typedef struct {
     u32 clock;
     u16 at, epoch;
@@ -59,7 +66,7 @@ static u16 SYSTEM_RAM injection_at;
 /* Longest pulse the next start accepts: it must end before the same pair's
    following event, one revolution later (injection_window_ticks). Outside
    SDATA, which the capture buffers fill; read once per pair start. */
-static u16 injection_window = INJECTOR_MAX_TICKS, pending_window[2];
+static u32 injection_window = INJECTOR_MAX_TICKS, pending_window[2];
 /* Lead given to a late start that is issued at once. */
 #define INJECTION_LATE_LEAD 128UL
 static u8 SYSTEM_RAM tach_active;
@@ -278,12 +285,13 @@ u8 hal_outputs_off(void) SHARED {
 /* 0 = refused (board or arguments), 1 = started, 2 = late: this event is
    skipped. The OEM starts a late pulse at once without a fault
    (kb/algorithms.yaml 1898); neither latches. */
-u8 hal_injector_start(u8 ch, u16 ticks) SHARED {
+u8 hal_injector_start(u8 ch, u32 ticks) SHARED {
     /* Callers verified the start against the 32-bit capture clock moments
        ago (>= 64 ticks, at most 30000), so 16-bit T7 distance is exact here
        and avoids a masked clock read per channel. T7 counts with T1. */
     s16 remaining = (s16)(injection_at - T7);
-    if (!BOARD_RELEASED || ch > 3U || ticks < 25U || ticks > 31250U) return 0;
+    if (!BOARD_RELEASED || ch > 3U || ticks < 25UL ||
+        ticks > (ecu.authority.plan.long_ticks ? INJECTOR_LONG_TICKS : INJECTOR_SHORT_TICKS)) return 0;
     if (remaining < 64 || remaining > 30000 || injection_window < 25U) return 2;
     /* A pulse planned at the lagging per-revolution rpm can outlast the
        interval to this pair's next event during a fast rise; it would then
@@ -292,8 +300,14 @@ u8 hal_injector_start(u8 ch, u16 ticks) SHARED {
         ticks = injection_window;
         if (!(ch & 1U) && ecu.authority.injector_clamps != 65535U) ecu.authority.injector_clamps++;
     }
+    injector_rounds[ch] = 0;
+    if (ticks > INJECTOR_SHORT_TICKS) {
+        if ((u16)ticks < INJECTOR_ROUND_MIN && ticks > 0xFFFFUL)
+            ticks = (ticks & 0xFFFF0000UL) + INJECTOR_ROUND_MIN;
+        injector_rounds[ch] = (u8)((ticks >> 16) + 1U);
+    }
     injector_epoch[ch] = ecu.authority.epoch;
-    injector_end[ch] = (u16)(injection_at + ticks);
+    injector_end[ch] = (u16)(injection_at + (u16)ticks);
     injector_phase[ch] = 1;
     switch (ch) {
     case 0:
@@ -329,7 +343,7 @@ static void injection_pending(u8 pair) {
         late_event();
         late = now + INJECTION_LATE_LEAD - injection_clock;
         if (late >= injection_window || injection_window - late < 25UL) return;
-        injection_window = (u16)(injection_window - late);
+        injection_window -= late;
         injection_clock += late; injection_at = (u16)(injection_at + (u16)late);
     }
     injector_admit(pair);
@@ -338,18 +352,19 @@ static void injection_pending(u8 pair) {
    tooth periods) later. Keep 1/16 of it free for the following start's
    lead and compare service; a faster revolution under acceleration than
    the last tooth predicts is covered by the late-start path above. */
-static u16 injection_window_ticks(void) {
+static u32 injection_window_ticks(void) {
     u32 revolution = ecu.rotation.normal * 60UL, window;
-    if (!revolution) return INJECTOR_MAX_TICKS;
+    u32 longest = ecu.authority.plan.long_ticks ? INJECTOR_LONG_TICKS : INJECTOR_MAX_TICKS;
+    if (!revolution) return longest;
     window = revolution - (revolution >> 4);
-    return (u16)(window > INJECTOR_MAX_TICKS ? INJECTOR_MAX_TICKS : window);
+    return window > longest ? longest : window;
 }
 /* Run once per delivered capture block in XP1. Start descriptors are separate
    from an already charging coil, allowing overlapping dwell at high speed. */
 /* Injection (standalone). Returns 0 when this delivery is skipped altogether. */
 static u8 injections(u32 captured, u8 tooth) {
-    u16 target, counts, cycle, lock, reference, window;
-    u32 delay, now;
+    u16 target, counts, cycle, lock, reference;
+    u32 delay, now, window;
     u8 ch;
     InjectorTicket ticket;
     if (ecu.rotation.state != ROT_VALID || ecu.authority.inhibits) return 0;
@@ -721,44 +736,67 @@ void dwell_feedback_isr(void) IRQ_HANDLER(0x19) {
 }
 /* Start edge: install the end compare. A revoked pulse, or an end that has
    already passed (late service), closes the injector now and ends only this
-   event; the caller drives the pin off. */
+   event; the caller drives the pin off. Returns 0 = closed, END_NEXT = the
+   next match ends the pulse in the installed toggle mode, END_HOLD = the next
+   match must pass without a toggle, END_ARM = install the toggle again. */
+#define END_NEXT 1U
+#define END_HOLD 2U
+#define END_ARM 3U
 static u8 injector_event(u8 ch) {
+    u8 late;
     if (injector_phase[ch] == 1U) {
+        /* The end of a long pulse is more than 25 ms away: never late, and
+           beyond the reach of the signed distance. */
+        late = (u8)(!injector_rounds[ch] && (s16)(injector_end[ch] - T7) <= 12);
         if (ecu.authority.inhibits || injector_epoch[ch] != ecu.authority.epoch ||
-            ecu.authority.plan.fuel_cut || (s16)(injector_end[ch] - T7) <= 12) {
-            if ((s16)(injector_end[ch] - T7) <= 12) late_event();
+            ecu.authority.plan.fuel_cut || late) {
+            if (late) late_event();
             injector_phase[ch] = 0; injector_done(ch); return 0;
         }
         injector_phase[ch] = 2;
-        return 1;
+        return injector_rounds[ch] > 1U ? END_HOLD : END_NEXT;
     }
+    if (injector_phase[ch] == 2U && injector_rounds[ch] > 1U)
+        return --injector_rounds[ch] > 1U ? END_HOLD : END_ARM;
     injector_phase[ch] = 0; injector_done(ch); return 0;
 }
 void injector0_isr(void) IRQ_HANDLER(0x45) {
     u16 lock = hal_lock();
-    if (injector_event(0)) CC30 = injector_end[0];
-    else { CCM7 &= 0xF0FFU; PIN_INJ_1 = 1; }
+    u8 end = injector_event(0);
+    if (end) {
+        CC30 = injector_end[0];
+        if (end != END_NEXT) CCM7 = (CCM7 & 0xF0FFU) | (end == END_HOLD ? 0x400U : 0x500U);
+    } else { CCM7 &= 0xF0FFU; PIN_INJ_1 = 1; }
     if (!injector_phase[0]) injection_pending(0);
     hal_unlock(lock);
 }
 void injector1_isr(void) IRQ_HANDLER(0x3C) {
     u16 lock = hal_lock();
-    if (injector_event(1)) CC28 = injector_end[1];
-    else { CCM7 &= 0xFFF0U; PIN_INJ_4 = 1; }
+    u8 end = injector_event(1);
+    if (end) {
+        CC28 = injector_end[1];
+        if (end != END_NEXT) CCM7 = (CCM7 & 0xFFF0U) | (end == END_HOLD ? 4U : 5U);
+    } else { CCM7 &= 0xFFF0U; PIN_INJ_4 = 1; }
     if (!injector_phase[1]) injection_pending(0);
     hal_unlock(lock);
 }
 void injector2_isr(void) IRQ_HANDLER(0x44) {
     u16 lock = hal_lock();
-    if (injector_event(2)) CC29 = injector_end[2];
-    else { CCM7 &= 0xFF0FU; PIN_INJ_3 = 1; }
+    u8 end = injector_event(2);
+    if (end) {
+        CC29 = injector_end[2];
+        if (end != END_NEXT) CCM7 = (CCM7 & 0xFF0FU) | (end == END_HOLD ? 0x40U : 0x50U);
+    } else { CCM7 &= 0xFF0FU; PIN_INJ_3 = 1; }
     if (!injector_phase[2]) injection_pending(1);
     hal_unlock(lock);
 }
 void injector3_isr(void) IRQ_HANDLER(0x37) {
     u16 lock = hal_lock();
-    if (injector_event(3)) CC23 = injector_end[3];
-    else { CCM5 &= 0x0FFFU; PIN_INJ_2 = 1; }
+    u8 end = injector_event(3);
+    if (end) {
+        CC23 = injector_end[3];
+        if (end != END_NEXT) CCM5 = (CCM5 & 0x0FFFU) | (end == END_HOLD ? 0x4000U : 0x5000U);
+    } else { CCM5 &= 0x0FFFU; PIN_INJ_2 = 1; }
     if (!injector_phase[3]) injection_pending(1);
     hal_unlock(lock);
 }

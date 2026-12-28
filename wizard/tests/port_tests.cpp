@@ -102,6 +102,22 @@ int main() {
         c.data[at]^=(unsigned char)rng;
         CHECK(ValidateCalibration(c).empty()==firmwareAccepts(ecu,c)); ++checks;
     }
+    // The block after the stock ROM (0xAB8..0xB2F): valid with every switch on,
+    // then one changed byte at a time.
+    CalBuffer stockLike=original; {
+        unsigned char* d=stockLike.data; auto be=[&](int at,int v) { d[at]=(unsigned char)(v>>8); d[at+1]=(unsigned char)v; };
+        d[0xAB8]=7; d[0xAB9]=25; d[0xABA]=81; d[0xABB]=120; d[0xABC]=5; d[0xABD]=30; be(0xABE,8000); d[0xAC0]=250;
+        for(int i=0;i<8;++i) { be(0xAC4+2*i,-200+200*i); be(0xAE0+2*i,500+500*i); d[0xAD4+i]=60; d[0xAF0+i]=20; d[0xAF8+i]=40; d[0xB00+i]=20; }
+        for(int i=0;i<16;++i) { d[0xB10+i]=100; d[0xB20+i]=50; }
+    }
+    CHECK(ValidateCalibration(stockLike).empty() && firmwareAccepts(ecu,stockLike));
+    for(int at=0xAB0;at<0xB38;++at) for(int value:{0,1,24,128,255}) {
+        c=stockLike; c.data[at]=(unsigned char)value;
+        CHECK(ValidateCalibration(c).empty()==firmwareAccepts(ecu,c)); ++checks;
+    }
+    // Its switch byte is never locked; the other settings follow their feature.
+    c=original; CHECK(!DisabledReason(0xAB8,c.data) && DisabledReason(0xAC1,c.data)); CHECK(!DisabledReason(0xAC1,stockLike.data));
+    CHECK(DisabledReason(0x8C2,stockLike.data));
     c=original; c.data[0x100]=255; c.data[0x200]=0; CHECK(ValidateCalibration(c).size()>=2);
     // Strict compact decoding, signed units, no identity field or legacy alias.
     reset(); MonitorData m;

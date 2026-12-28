@@ -88,8 +88,13 @@ def generate():
             deps.append(f'{{{offset}, {control}, {mask}, {value}, {q(reason)}}}')
         # The enable switch must remain editable while its dependent settings are disabled.
         # Dependencies use byte offsets, so gating 0x5D4 also locks its other feature switches.
-        if cat == 'Closed loop (STFT)' and offset != 0x5D4:
+        if cat == 'Closed loop (STFT)' and offset not in (0x5D4, 0xAB8):
             dep(0x5D4, 32, 32, 'Enable closed-loop fuel trim')
+        # 0xAB8 holds three unrelated switches: never gate it.
+        if offset in (0xAB9, 0xABA, 0xABB): dep(0x600, 255, 0, 'Select narrowband oxygen input')
+        if offset == 0x8C2: dep(0xAB8, 4, 0, 'Replaced by narrowband trim by engine speed')
+        if offset in (0xAC1, 0xAC2): dep(0xAB8, 2, 2, 'Enable closed-throttle ignition table')
+        if offset in (0xABD, 0xABE): dep(0x5D8, 255, 1, 'Select PI idle control')
         if offset in (0x601, 0x602, 0x8C1, 0x8CD, 0x926): dep(0x600, 255, 1, 'Select wideband oxygen input')
         if offset in (0x8C2, 0x8C3, 0x8C4, 0x8C7, 0x8C8, 0x8C9): dep(0x600, 255, 0, 'Select narrowband oxygen input')
         if offset in (0x928, 0x92A, 0x92C, 0x92E): dep(0x926, 255, 1, 'Enable wideband qualification')
@@ -136,7 +141,7 @@ def validator():
     defines = []
     for p in sorted((FW / 'include').glob('*.h')):
         for line in p.read_text().splitlines():
-            if re.match(r'#define (CAL_|CFG_|EQUIP_|IAC_HOME)', line) and not line.startswith('#define CAL_SIZE '):
+            if re.match(r'#define (CAL_|CFG_|CTL_|EQUIP_|IAC_HOME)', line) and not line.startswith('#define CAL_SIZE '):
                 defines.append(line)
     ranges = source.split('static const u16 structural_ranges[][2] = ', 1)[1].split(';', 1)[0]
     return '''// Generated from src/calibration.c; one issue for each failed firmware predicate.

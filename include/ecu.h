@@ -86,6 +86,46 @@ typedef char check_u32[(sizeof(u32) == 4) ? 1 : -1];
 /* Idle feedback starts its target at engine rpm and decays to the table with
    this time constant; 10 ms units, zero = table target from the start. */
 #define CAL_IDLE_TARGET_TAU 0x97BU
+/* ---- 0xAB8..0xB2F: settings after the TU5JP ROM (docs/STOCK-BEHAVIOUR.md).
+   All zero keeps the behaviour of firmware 0.0.9. */
+#define CAL_TU5 0xAB8U /* CTL_* switches */
+#define CTL_AFTERSTART_REVS 0x01U /* after-start from CAL_ASE_*, by revolutions */
+#define CTL_CLOSED_SPARK 0x02U    /* own spark table on a closed throttle */
+#define CTL_STFT_RAMP 0x04U       /* narrowband trim: jump and ramp by rpm */
+/* Narrowband sensor check: drop time, 0.1 s (0 = no check), and the window
+   around the bias voltage that counts as silent, 5 mV. ROM 0x18842 (10 s),
+   0x15B44 (406 mV), 0x15B42 (601 mV). */
+#define CAL_O2_DROP 0xAB9U
+#define CAL_O2_SILENT_LOW 0xABAU
+#define CAL_O2_SILENT_HIGH 0xABBU
+#define O2_READY_MS 200UL      /* signal outside the window this long: ready */
+#define O2_PLAUSIBLE_MV 1085U  /* ROM 0x15ADC; above it is not a sensor signal */
+#define O2_HEAT_MS 60000UL     /* no activity fault before a cold sensor had this */
+#define O2_FAULT_ENRICH 105U   /* percent: no activity fault above this enrichment */
+/* Idle valve: lowest commanded position (ROM 0x10FAE: 5), and the integral
+   gain that replaces 0x632 while rpm is more than this above target. */
+#define CAL_IAC_MIN 0xABCU
+#define CAL_IDLE_CLOSE_RPM 0xABDU
+#define CAL_IDLE_CLOSE_KI 0xABEU
+/* Longest pulse while cranking, ms; 0 = 25 as when running. */
+#define CAL_CRANK_PULSE_MS 0xAC0U
+#define CRANK_PULSE_LIMIT_MS 250U /* literal in cal_validate (wizard generator) */
+/* Closed-throttle spark: floor and table as map 0x100, over rpm above the
+   idle target; fade to and from the main table, 10 ms. */
+#define CAL_CLOSED_SPARK_MIN 0xAC1U
+#define CAL_CLOSED_SPARK_FADE 0xAC2U
+#define CAL_CLOSED_SPARK_AXIS 0xAC4U
+#define CAL_CLOSED_SPARK 0xAD4U
+/* Narrowband trim over rpm: ramp 0.1 %/s, jump 0.05 %, lockout 10 ms. */
+#define CAL_STFT_AXIS 0xAE0U
+#define CAL_STFT_RAMP 0xAF0U
+#define CAL_STFT_JUMP 0xAF8U
+#define CAL_STFT_LOCKOUT 0xB00U
+/* After-start: extra fuel at the start, percent, and its decay, 0.01 % per
+   revolution, both over the coolant temperature at the start. */
+#define CAL_ASE_EXTRA 0xB10U
+#define CAL_ASE_DECAY 0xB20U
+#define CAL_TU5_END 0xB30U
 #define DFCO_RATE_PERIOD_MS 100UL
 #define IAC_HOME_STEPS_DEFAULT 250U
 #define IAC_HOME_MS_PER_STEP 12U /* 10 ms step cadence plus scheduling margin */
@@ -141,8 +181,12 @@ typedef char check_u32[(sizeof(u32) == 4) ? 1 : -1];
 #define LATCH_CLEAR_QUIET_MS 1000UL
 #define LATCH_CLEARS_PER_KEY 3U
 /* Largest injector pulse a pair start accepts (hal_injector_start takes up
-   to 31250 ticks = 25 ms); a longer one is clamped and counted. */
+   to 31250 ticks = 25 ms); a longer one is clamped and counted. Only a
+   cranking plan with long_ticks may exceed it (CAL_CRANK_PULSE_MS): the end
+   compare then lets whole T7 rounds (52 ms) pass first. */
 #define INJECTOR_MAX_TICKS 31000U
+#define INJECTOR_SHORT_TICKS 31250U
+#define INJECTOR_LONG_TICKS 312500UL /* CRANK_PULSE_LIMIT_MS */
 #define CUT_REV 0x0001U
 #define CUT_DFCO 0x0002U
 #define CUT_FLOOD 0x0004U
@@ -212,6 +256,9 @@ typedef struct {
     volatile s16 advance10, trigger10;
     volatile u8 soft_fuel, soft_spark, dwell_feedback;
     volatile u32 stamp;
+    /* Cranking pulse over 25 ms in 0.8 us ticks, else 0; pulse_us then
+       saturates at 65535 and is telemetry only. */
+    volatile u32 long_ticks;
 } EnginePlan;
 typedef struct {
     volatile u16 inhibits, epoch;
@@ -235,7 +282,8 @@ typedef struct {
 /* injector_admit split around the critical section: the plan-derived checks
    run before hal_lock, the lock only re-validates and starts the pair. */
 typedef struct {
-    u16 generation, ticks;
+    u32 ticks;
+    u16 generation;
     u8 ok;
 } InjectorTicket;
 typedef struct {
@@ -252,7 +300,8 @@ typedef struct {
     u8 fan_request, fan_waiting, throttle_closed;
     u16 fan_target, idle_fan_steps;
     u32 fan_at;
-    u8 warmup, afterstart, target_afr, idle_mode;
+    u8 warmup, target_afr, idle_mode;
+    u16 afterstart; /* percent */
     u16 ve; /* Running or cranking VE percentage. */
     u32 qualify_at, running_at, dfco_at, prime_until, last_control, last_trim;
     u8 qualifying, dfco_waiting, key_on, previous_key, trim_enabled, ae_seeded;
@@ -293,6 +342,21 @@ typedef struct {
     u8 trim_overrun;     /* overrun cut active, or within the hold after it */
     /* Idle feedback target while decaying from entry rpm, rpm Q8; 0 = table. */
     s32 idle_decay_q8;
+    /* Narrowband sensor check: oxygen_at is the last time the signal agreed
+       with oxygen_ready; oxygen_known = was ready since the engine started.
+       trim_allowed = every trim condition except the sensor itself. */
+    u8 oxygen_ready, oxygen_known, trim_allowed;
+    u32 oxygen_at;
+    u32 trim_switch_at; /* last accepted lean/rich switch (CTL_STFT_RAMP) */
+    u16 trim_remainder;
+    /* After-start by revolutions: start it belongs to, coolant then, and the
+       remaining share of the extra fuel, 2^24 = all. */
+    u8 ase_seen;
+    s16 ase_clt;
+    u32 ase_start, ase_at, ase_mrev, ase_left;
+    /* Weight of the closed-throttle spark table, 0..256. */
+    u16 closed_spark;
+    u32 closed_spark_at;
 } Controls;
 typedef struct {
     u8 state, phase, previous_active, open_count, fault, response, pending;
@@ -386,7 +450,7 @@ void hal_cancel_fuel(void) SHARED;
 void hal_revoke_fuel(void) SHARED;
 void hal_cancel_spark(void) SHARED;
 void hal_revoke_spark(u8 lost_angle) SHARED;
-u8 hal_injector_start(u8 channel, u16 ticks) SHARED; /* 0=fault, 1=started, 2=late skip */
+u8 hal_injector_start(u8 channel, u32 ticks) SHARED; /* 0=fault, 1=started, 2=late skip */
 u8 hal_coil_start(u8 channel, u16 ticks) SHARED; /* 0=fault, 1=started, 2=late/revoked skip */
 void hal_coil_off(u8 channel) SHARED;
 void hal_injector_off(u8 channel) SHARED;

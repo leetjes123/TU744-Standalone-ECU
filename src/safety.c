@@ -98,15 +98,16 @@ static void late_event(void) SHARED {
 /* Soft-cut accounting and pair start; hal_lock held, admission checked.
    Like the OEM, a pulse longer than one compare range is clamped and a late
    start skips this event; only a refused driver latches. */
-static u8 injector_start_pair(u8 pair, u16 ticks) SHARED {
+static u8 injector_start_pair(u8 pair, u32 ticks) SHARED {
     u8 ch = (u8)(pair * 2U), first, second = 0;
+    u32 longest = ecu.authority.plan.long_ticks ? INJECTOR_LONG_TICKS : INJECTOR_MAX_TICKS;
     ecu.authority.fuel_accumulator[pair] += ecu.authority.plan.soft_fuel;
     if (ecu.authority.fuel_accumulator[pair] >= 100) {
         ecu.authority.fuel_accumulator[pair] -= 100;
         return 0;
     }
-    if (ticks > INJECTOR_MAX_TICKS) {
-        ticks = INJECTOR_MAX_TICKS;
+    if (ticks > longest) {
+        ticks = longest;
         if (ecu.authority.injector_clamps != 65535U)
             ecu.authority.injector_clamps++;
     }
@@ -127,12 +128,17 @@ static u8 injector_start_pair(u8 pair, u16 ticks) SHARED {
     ecu.authority.injector_active[ch] = ecu.authority.injector_active[ch + 1] = 1;
     return 1;
 }
+/* Pulse of the published plan; only a cranking plan has long_ticks. */
+static u32 plan_ticks(void) SHARED {
+    return ecu.authority.plan.long_ticks ? ecu.authority.plan.long_ticks
+                                         : (u32)us_ticks(ecu.authority.plan.pulse_us);
+}
 u8 injector_admit(u8 pair) SHARED {
     u16 lock = hal_lock();
     u8 ch = (u8)(pair * 2U), result = 0;
     if (pair <= 1 && permitted(0) && ecu.authority.plan.pulse_us >= 20 && !ecu.authority.injector_active[ch] &&
         !ecu.authority.injector_active[ch + 1])
-        result = injector_start_pair(pair, us_ticks(ecu.authority.plan.pulse_us));
+        result = injector_start_pair(pair, plan_ticks());
     hal_unlock(lock);
     return result;
 }
@@ -145,7 +151,7 @@ u8 injector_prepare(InjectorTicket *t) SHARED {
     t->generation = a->generation;
     t->ok = (u8)(!a->inhibits && a->plan.epoch == a->epoch && ecu.rotation.state == ROT_VALID &&
                  !a->plan.fuel_cut && a->plan.pulse_us >= 20);
-    t->ticks = us_ticks(a->plan.pulse_us);
+    t->ticks = plan_ticks();
     return t->ok;
 }
 /* Same admission as injector_admit for a ticket of the current generation:

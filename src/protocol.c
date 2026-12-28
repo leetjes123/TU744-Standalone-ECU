@@ -72,7 +72,7 @@ static void monitor(void) {
     b[15] = (u8)in->afr10;
     b[16] = s->target_afr;
     b[17] = s->warmup;
-    b[18] = s->afterstart;
+    b[18] = (u8)(s->afterstart > 255U ? 255U : s->afterstart);
     b[19] = (u8)(monitor_applied_trim() / 8);
     b[20] = (u8)((s32)monitor_applied_trim() * 100L / 1024L - 100L);
     b[22] = s->rich;
@@ -204,7 +204,7 @@ static void live_frame(u8 version) {
     put16(b + 17, s->plan_pulse_us);
     put16(b + 19, (u16)s->plan_advance10);
     b[21] = s->warmup;
-    b[22] = s->afterstart;
+    b[22] = (u8)(s->afterstart > 255U ? 255U : s->afterstart);
     b[23] = (u8)(s->ae_percent > 255U ? 255U : s->ae_percent);
     b[24] = (u8)(ecu.iac.position > 255U ? 255U : ecu.iac.position);
     {

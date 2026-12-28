@@ -6,7 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 extern u8 fake_eeprom[8192], fake_injectors[4], fake_coils[2], fake_iac_ok, fake_iac_response;
-extern u16 fake_irq, fake_injector_ticks[4];
+extern u16 fake_irq;
+extern u32 fake_injector_ticks[4];
 extern s32 fake_write_budget;
 extern u32 fake_watchdog_services;
 extern u8 fake_iac_command, fake_fan, fake_heaters;
@@ -73,7 +74,8 @@ static void test_math_cal(void) {
             (i >= 0x600 && i < 0x603) || (i >= 0x605 && i < 0x607) ||
             (i >= 0x7A1 && i < 0x7AF) || (i >= 0x7B0 && i < 0x7B4) ||
             (i >= 0x900 && (i < CAL_DFCO_EXIT_RPM || i >= CAL_DFCO_EXIT_RPM + 2U) &&
-             (i < CAL_SYNC_RECOVERY_MS || i >= CAL_IDLE_TARGET_TAU + 1U)));
+             (i < CAL_SYNC_RECOVERY_MS || i >= CAL_IDLE_TARGET_TAU + 1U) &&
+             (i < CAL_TU5 || i >= CAL_TU5_END)));
         setup(); CHECK(cal_begin()); ecu.cal.bytes[1][i] ^= 1;
         if (!cal_validate(ecu.cal.bytes[1], &error)) continue;
         CHECK(cal_commit(0) == !protected_byte);
@@ -593,7 +595,8 @@ static void test_injector_ticket(void) {
     InjectorTicket t;
     Authority before;
     u32 r = 12345UL, trial, starts;
-    u16 g, ticks, acc;
+    u32 ticks;
+    u16 g, acc;
     u8 admitted;
     setup();
     memset(&p, 0, sizeof(p));
@@ -1186,8 +1189,10 @@ static void test_fuel_percentages(void) {
     put16(c + CAL_MAGIC + 2, 3);
     CHECK(!cal_validate(c, &error) && error == CAL_MAGIC);
     put16(c + CAL_MAGIC + 2, CAL_SCHEMA);
-    put16(c + 0x490, 1001);
+    put16(c + 0x490, 4001);
     CHECK(!cal_validate(c, &error));
+    put16(c + 0x490, 4000);
+    CHECK(cal_validate(c, &error));
     put16(c + 0x490, 1000);
     c[0x4B0] = 99;
     CHECK(!cal_validate(c, &error));
@@ -1982,7 +1987,17 @@ static void test_capture_detail_packet(void) {
 }
 #include "test_idle_dfco.inc"
 #include "test_knock.inc"
+#include "test_tu5_settings.inc"
 int main(void) {
+    test_oxygen_ready();
+    test_stft_ramp();
+    test_oxygen_monitor();
+    test_afterstart_revs();
+    test_afterstart_sync_loss();
+    test_closed_spark();
+    test_idle_valve_limits();
+    test_crank_pulse();
+    test_tu5_limits();
     test_knock();
     test_idle_dfco();
     test_overrun_recovery();

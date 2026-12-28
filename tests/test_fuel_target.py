@@ -11,7 +11,7 @@ out.mkdir(parents=True, exist_ok=True)
 keil = Path(os.environ.get('KEIL_C166', str(Path.home() / 'AppData/Local/Keil_v5/C166')))
 fields = {name: f'offsetof(Ecu,{name})' for name in ['cal', 'rotation', 'authority', 'sensors', 'control']}
 for typ, members in [('Calibration', ['bytes']), ('Rotation', ['rpm']),
-                     ('Authority', ['plan']), ('EnginePlan', ['requested_us', 'pulse_us', 'rpm']),
+                     ('Authority', ['plan']), ('EnginePlan', ['requested_us', 'pulse_us', 'rpm', 'long_ticks']),
                      ('Controls', ['mode', 'running_at', 'afterstart', 've', 'ae_percent', 'ae_peak']),
                      ('Sensor', ['value', 'quality']),
                      ('Sensors', ['tps', 'clt', 'iat', 'battery', 'map'])]:
@@ -111,6 +111,32 @@ mem.write8(control + layout['Controls.mode'], 1); fuel(0xffffff00, 2850)
 mem.write8(cal + 0x5D4, 0); be16(0x5DF, 20000)
 table(0x490, 1000, wide=True); sensor('map', 600); sensor('iat', -40)
 fuel(0, 60850, 25000)
+
+# Cranking pulses over 25 ms: 32-bit ticks, saturated 16-bit telemetry.
+def long_ticks(): return mem.read16(plan + layout['EnginePlan.long_ticks']) | mem.read16(plan + layout['EnginePlan.long_ticks'] + 2) << 16
+
+
+setup()
+mem.write16(rotation + layout['Rotation.rpm'], 220)
+be16(0x5DF, 12000); table(0x490, 2000, wide=True); mem.write8(cal + 0x8CF, 85)
+fuel(0, 60850, 25000); assert long_ticks() == 0
+mem.write8(cal + 0xAC0, 200)
+fuel(0, 65535, 65535); assert long_ticks() == 120850 + 120850 // 4
+mem.write8(cal + 0xAC0, 100)
+fuel(0, 65535, 65535); assert long_ticks() == 125000
+mem.write8(control + layout['Controls.mode'], 2); table(0, 255, 256)
+mem.write16(rotation + layout['Rotation.rpm'], 600)
+table(0x4C0, 0); be16(0x5DF, 50000); fuel(0, 60850, 25000); assert long_ticks() == 0
+# After-start by revolutions: 1 % per turn at 6000 rpm, one pass per turn.
+setup()
+mem.write8(control + layout['Controls.mode'], 2); table(0, 100, 256)
+mem.write16(rotation + layout['Rotation.rpm'], 6000)
+mem.write8(cal + 0xAB8, 1); table(0xB10, 100); table(0xB20, 100)
+mem.write16(control + layout['Controls.running_at'], 5000)
+mem.write16(control + layout['Controls.running_at'] + 2, 0)
+fuel(5000, 5850); assert mem.read16(control + layout['Controls.afterstart']) == 200
+for i in range(1, 69): target.call('fuel_plan', {8: 5000 + 10 * i, 9: 0, **pointer(rotation, 10), 12: cal & 0x3fff})
+fuel(5690, 4600); assert mem.read16(control + layout['Controls.afterstart']) == 150
 
 setup()
 mem.write8(control + layout['Controls.mode'], 2)

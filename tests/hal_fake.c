@@ -11,7 +11,8 @@ u8 fake_eeprom_status, fake_eeprom_read_fail;
 u8 fake_iac_command, fake_fan, fake_heaters;
 u8 fake_hold_fault, fake_hold_active, fake_hold_high, fake_hold_reset_busy;
 u32 fake_iac_transfers;
-u16 fake_irq = 1, fake_injector_ticks[4];
+u16 fake_irq = 1;
+u32 fake_injector_ticks[4];
 u32 fake_starts = 0, fake_writes = 0;
 s32 fake_write_budget = -1;
 u32 fake_watchdog_services;
@@ -51,7 +52,7 @@ void hal_cancel_all(void) {
 }
 u8 fake_injector_late;
 u16 fake_crank_activity;
-u8 hal_injector_start(u8 ch, u16 ticks) {
+u8 hal_injector_start(u8 ch, u32 ticks) {
     if (fake_irq)
         return 0;
     if (fake_injector_late)

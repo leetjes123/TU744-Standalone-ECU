@@ -44,7 +44,8 @@ u8 cal_validate(const u8 *c, u16 *error) {
             return fail(error, (u16)(0x300 + i));
     }
     for (i = 0; i < 16; i++) {
-        if (get16(c + 0x490 + 2 * i) > 1000 || c[0x4B0 + i] < 100 ||
+        /* Above 1000 is for CAL_CRANK_PULSE_MS: stock at -20 C is about 2100. */
+        if (get16(c + 0x490 + 2 * i) > 4000 || c[0x4B0 + i] < 100 ||
             get16(c + 0x4D0 + 2 * i) < 500 ||
             get16(c + 0x4D0 + 2 * i) > 2500)
             return fail(error, 0x490);
@@ -181,6 +182,37 @@ u8 cal_validate(const u8 *c, u16 *error) {
         return fail(error, CAL_DFCO_BOOST_CYCLES);
     if (c[CAL_IDLE_TARGET_TAU] > 200U)
         return fail(error, CAL_IDLE_TARGET_TAU);
+    if (c[CAL_TU5] & 0xF8U)
+        return fail(error, CAL_TU5);
+    if (c[CAL_O2_DROP] && (c[CAL_O2_SILENT_LOW] < 10U || c[CAL_O2_SILENT_LOW] >= c[CAL_O2_SILENT_HIGH] ||
+                           c[CAL_O2_SILENT_HIGH] > 200U))
+        return fail(error, CAL_O2_SILENT_LOW);
+    if (c[CAL_IAC_MIN] >= get16(c + CAL_IAC_MAX))
+        return fail(error, CAL_IAC_MIN);
+    if (get16(c + CAL_IDLE_CLOSE_KI) > 30000U)
+        return fail(error, CAL_IDLE_CLOSE_KI);
+    if (c[CAL_CRANK_PULSE_MS] && (c[CAL_CRANK_PULSE_MS] < 25U || c[CAL_CRANK_PULSE_MS] > 250U))
+        return fail(error, CAL_CRANK_PULSE_MS);
+    if (c[CAL_CLOSED_SPARK_MIN] > 140U)
+        return fail(error, CAL_CLOSED_SPARK_MIN);
+    for (i = 0; i < 8; i++) {
+        if (c[CAL_CLOSED_SPARK + i] > 140U)
+            return fail(error, CAL_CLOSED_SPARK);
+        sa = (s16)get16(c + CAL_CLOSED_SPARK_AXIS + 2 * i);
+        if ((c[CAL_TU5] & CTL_CLOSED_SPARK) &&
+            (sa < -3000 || sa > 12000 ||
+             (i && sa <= (s16)get16(c + CAL_CLOSED_SPARK_AXIS + 2 * i - 2))))
+            return fail(error, CAL_CLOSED_SPARK_AXIS);
+        a = get16(c + CAL_STFT_AXIS + 2 * i);
+        if ((c[CAL_TU5] & CTL_STFT_RAMP) &&
+            (a > 12000U || (i && a <= get16(c + CAL_STFT_AXIS + 2 * i - 2))))
+            return fail(error, CAL_STFT_AXIS);
+        if ((c[CAL_TU5] & CTL_STFT_RAMP) && !c[CAL_STFT_RAMP + i])
+            return fail(error, CAL_STFT_RAMP);
+    }
+    for (i = 0; i < 16; i++)
+        if ((c[CAL_TU5] & CTL_AFTERSTART_REVS) && !c[CAL_ASE_DECAY + i])
+            return fail(error, CAL_ASE_DECAY); /* it would never end */
     if (get16(c + CAL_CRANK_DWELL_US) &&
         (get16(c + CAL_CRANK_DWELL_US) < 1000U || get16(c + CAL_CRANK_DWELL_US) > 4000U))
         return fail(error, CAL_CRANK_DWELL_US);
@@ -270,7 +302,7 @@ static const u16 structural_ranges[][2] = {
     {0x460, 0x480}, {0x550, 0x5B4}, {0x5D4, 0x5D5}, {0x5E4, 0x5E5},
     {0x600, 0x603}, {0x605, 0x607}, {0x7A1, 0x7AF}, {0x7B0, 0x7B4},
     {0x900, CAL_DFCO_EXIT_RPM}, {CAL_DFCO_EXIT_RPM + 2U, CAL_SYNC_RECOVERY_MS},
-    {CAL_IDLE_TARGET_TAU + 1U, CAL_SIZE}};
+    {CAL_IDLE_TARGET_TAU + 1U, CAL_TU5}, {CAL_TU5_END, CAL_SIZE}};
 /* A commit is two steps so a running tuning write can place each between
    control releases (each is several ms; together they exceeded the plan age).
    Only the foreground protocol writes staging, and it waits between steps. */

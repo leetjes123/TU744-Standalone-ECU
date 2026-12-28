@@ -1,7 +1,7 @@
 #include "control.h"
 void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
     Controls *s = &ecu.control;
-    u16 base, start, duration, maximum, fan_steps, spark_rpm, limit;
+    u16 base, start, duration, minimum, maximum, fan_steps, spark_rpm, limit, gain;
     u32 age;
     u8 mode, ix, close_to_target;
     s32 error, p, change, output;
@@ -10,6 +10,7 @@ void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
     u32 diff, step, tau;
     AxisAt at_clt;
     maximum = get16(c + CAL_IAC_MAX);
+    minimum = c[CAL_IAC_MIN]; /* below its maximum (cal_validate); homing still reaches 0 */
     axis_at(c + 0x460, 16, ecu.sensors.clt.value, 1, &at_clt);
     base = table1_at(c, 0x4F0, &at_clt, 0);
     start = table1_at(c, 0x500, &at_clt, 0);
@@ -102,7 +103,12 @@ void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
                 s->idle_spark10 = (s16)(-(s16)c[CAL_IDLE_RETARD_FALLING] * 5);
         }
         if (c[0x5D8] != 2 && ecu.iac.state == IAC_READY) {
-            change = error * get16(c + 0x632) / 100L * (s32)dt / 1000L;
+            /* Well above target the ROM closes the valve about twice as fast
+               as it opens it. */
+            gain = get16(c + CAL_IDLE_CLOSE_KI);
+            if (!gain || error >= -(s32)c[CAL_IDLE_CLOSE_RPM])
+                gain = get16(c + 0x632);
+            change = error * gain / 100L * (s32)dt / 1000L;
             if (c[0x5D8] == 0) {
                 change = 0;
                 if (now - s->idle_step_at >= get16(c + CAL_IDLE_STEP_MS)) {
@@ -119,13 +125,13 @@ void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
                              : (s->idle_integral + change < s->idle_fan_floor
                                     ? s->idle_fan_floor - s->idle_integral
                                     : change);
-            if ((change > 0 && output < maximum) || (change < 0 && output > 0))
+            if ((change > 0 && output < maximum) || (change < 0 && output > (s32)minimum))
                 s->idle_integral = clamp32(s->idle_integral + change, -220000L, 220000L);
             if (!error && !s->fan_request && !s->idle_decay_q8) {
                 s->idle_settled_integral = s->idle_integral;
                 s->idle_settled_valid = 1;
             }
-            base = (u16)clamp32((s32)base + p + s->idle_integral / 1000L, 0, maximum);
+            base = (u16)clamp32((s32)base + p + s->idle_integral / 1000L, minimum, maximum);
         }
     } else if (mode == IDLE_RETURN && s->idle_position > base) {
         /* Bounded dashpot closure. */
@@ -133,7 +139,7 @@ void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
     }
     if (s->fan_waiting && s->fan_request && base < s->fan_target)
         base = s->fan_target;
-    s->idle_position = (u16)clamp32(base, 0, maximum);
+    s->idle_position = (u16)clamp32(base, minimum, maximum);
     iac_resync(now, (u8)(mode == IDLE_FEEDBACK && c[0x5D8] != 2 &&
                          r->rpm >= (s32)s->idle_target + IAC_RESYNC_RPM &&
                          s->idle_position <= ecu.iac.position));

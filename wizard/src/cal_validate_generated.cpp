@@ -58,6 +58,9 @@ static u16 get16(const u8* p) { return (p[0]<<8)|p[1]; }
 #define CAL_DFCO_BOOST_CYCLES 0x97AU
 #define CAL_IDLE_TARGET_TAU 0x97BU
 #define CAL_TU5 0xAB8U /* CTL_* switches */
+#define CTL_AFTERSTART_REVS 0x01U /* after-start from CAL_ASE_*, by revolutions */
+#define CTL_CLOSED_SPARK 0x02U    /* own spark table on a closed throttle */
+#define CTL_STFT_RAMP 0x04U       /* narrowband trim: jump and ramp by rpm */
 #define CAL_O2_DROP 0xAB9U
 #define CAL_O2_SILENT_LOW 0xABAU
 #define CAL_O2_SILENT_HIGH 0xABBU

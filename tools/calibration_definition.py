@@ -54,7 +54,8 @@ DTC_EVENTS = [
     (0x27, (1, 2), 'Fuel trim at its lean/rich limit',
      'STFT held at its limit for "Fuel-trim limit time".'),
     (0x2D, (1,), 'Upstream O2 sensor circuit (narrowband only)',
-     'No switching during the activity window, or invalid signal.'),
+     'No switching during the activity window while the target AFR is stoichiometric and trim is '
+     'allowed, or invalid signal.'),
     (0x45, (1, 2, 4, 8), 'Upstream O2 sensor signal (narrowband only)', ''),
     (0x3F, (1,), 'Upstream O2 slow response, lean to rich (narrowband only)', ''),
     (0x40, (1,), 'Upstream O2 slow response, rich to lean (narrowband only)', ''),
@@ -163,16 +164,36 @@ def generate():
     flag('Alpha-N fueling (TPS load axis)', 0x5D4, 0x01, ['Fuel', 'Feature switches'],
          'On: TPS is the load axis and MAP is not used for fuel. Stopped engine only.')
     # ---- Start and warm-up
-    table('Cranking VE', 0x490, 16, 'VE %', temp, high=1000, category='Fuel - start and warm-up',
-          description='Replaces running VE while cranking; not a pulsewidth. Includes MAP in speed-density mode.',
-          valid='0..1000 %')
+    table('Cranking VE', 0x490, 16, 'VE %', temp, high=4000, category='Fuel - start and warm-up',
+          description='Replaces running VE while cranking; not a pulsewidth. Includes MAP in speed-density mode. '
+                      'Values that need more than 25 ms per pulse also need "Longest cranking pulse".',
+          valid='0..4000 %')
+    scalar('Longest cranking pulse', 0xAC0, 8, 'ms', 0, 250, category='Fuel - start and warm-up',
+           description='Each injector pulse while cranking may be this long; the injector duty limit still '
+                       'applies. For cold starts below about 15 C. The running engine keeps its 25 ms limit. '
+                       '0 = 25 ms (firmware 0.0.9 and older behaviour). Live tunable.',
+           valid='0 or 25..250 ms')
     table('Warm-up multiplier', 0x480, 8, '%', temp, category='Fuel - start and warm-up',
           description='100% is neutral. Running fuel only.')
     table('After-start multiplier', 0x4B0, 8, '%', temp, low=100, category='Fuel - start and warm-up',
           description='100% is neutral. Starts at this value and decays linearly to 100% over the after-start duration.',
           valid='100..255 %')
     table('After-start duration', 0x4C0, 8, 's', temp, equation='X/10', decimals=1, high=25.5,
-          category='Fuel - start and warm-up')
+          category='Fuel - start and warm-up',
+          description='Not used while "After-start by revolutions" is on.')
+    flag('After-start by revolutions', 0xAB8, 0x01, ['Fuel - start and warm-up', 'Feature switches'],
+         'On: extra fuel after the start comes from "After-start extra fuel" and falls by a fixed share per '
+         'engine revolution, both chosen by the coolant temperature at the start, as in the OEM ECU. Short-term '
+         'fuel trim then does not wait for it to end. Off: after-start multiplier and duration. Switched on '
+         'while the engine runs it acts from the next start.')
+    table('After-start extra fuel', 0xB10, 8, '%', temp, category='Fuel - start and warm-up',
+          description='After-start by revolutions: extra fuel at the start; 0% is neutral. Columns: coolant '
+                      'temperature at the start.')
+    table('After-start decay', 0xB20, 8, '%/rev', temp, equation='X/100', decimals=2, high=2.55,
+          category='Fuel - start and warm-up',
+          description='After-start by revolutions: share of the remaining extra fuel removed per engine '
+                      'revolution. Columns: coolant temperature at the start.',
+          valid='0.01..2.55 %/rev while the switch is on')
     # ---- Acceleration
     table('Acceleration multiplier', 0x759, 8, '%', (0x740, 8, 16, 'TPS %/s', False),
           (0x750, 6, 8, 'Previous TPS %', False), low=100, category='Fuel - acceleration',
@@ -209,6 +230,19 @@ def generate():
                        'tooth period that stretches on compression, so dwell x 1.5 must stay under the '
                        '6.5 ms coil watchdog. 0 = 3500 us. Firmware 0.0.8 or later; live tunable.',
            valid='0 or 1000..4000 us')
+    flag('Closed-throttle ignition table', 0xAB8, 0x02, ['Ignition', 'Idle', 'Feature switches'],
+         'On: while the throttle is closed and the engine runs, "Closed-throttle advance" plus the idle spark '
+         'correction replaces the main table, never above it. Off: main table plus idle spark correction.')
+    table('Closed-throttle advance', 0xAD4, 8, 'deg BTDC', (0xAC4, 8, 16, 'RPM above idle target', True),
+          equation='X*0.5-20', decimals=1, low=-20, high=50, category='Ignition',
+          description='Columns: engine speed minus the idle target table. The idle spark correction is added.',
+          valid='-20..50 deg')
+    scalar('Closed-throttle minimum advance', 0xAC1, 8, 'deg BTDC', -20, 50, 'X*0.5-20', 1, 'Ignition',
+           description='Lowest advance the idle spark correction may reach with the closed-throttle table. '
+                       'OEM is about -10. Live tunable.')
+    scalar('Closed-throttle advance fade', 0xAC2, 8, 's', 0, 2.55, 'X/100', 2, 'Ignition',
+           description='Time to change over between the main and the closed-throttle table when the throttle '
+                       'closes or opens. 0 = at once. Live tunable.')
     scalar('Trigger reference offset', 0x605, 16, 'deg', 0, 359.9, 'X/10', 1, 'Ignition',
            description='Crank angle between the trigger reference and TDC cylinder 1. Verify with a timing light.')
     flag('Use CC9 dwell feedback', 0x93A, 0x01, 'Ignition',
@@ -319,9 +353,17 @@ def generate():
     scalar('Idle RPM deadband', 0x604, 8, 'RPM', 0, 255, category='Idle')
     scalar('Idle proportional gain', 0x630, 16, 'steps/RPM', 0, 1, 'X/10000', 4, 'Idle')
     scalar('Idle integral gain', 0x632, 16, 'steps/(RPM*s)', 0, .1, 'X/100000', 5, 'Idle')
+    scalar('Idle closing gain', 0xABE, 16, 'steps/(RPM*s)', 0, .3, 'X/100000', 5, 'Idle',
+           description='Replaces the idle integral gain while RPM is above target by more than "Idle closing '
+                       'gain threshold". OEM closes about twice as fast as it opens. 0 = same gain. Live tunable.')
+    scalar('Idle closing gain threshold', 0xABD, 8, 'RPM', 0, 255, category='Idle',
+           description='Speed above target from which the idle closing gain applies.')
     scalar('Idle step interval', 0x924, 16, 'ms', 20, 1000, category='Idle',
            description='Used by idle control mode 0.')
     scalar('IAC maximum position', 0x910, 16, 'steps', 1, 220, category='Idle')
+    scalar('IAC minimum position', 0xABC, 8, 'steps', 0, 219, category='Idle',
+           description='Lowest commanded position, also while coasting; homing still reaches 0. OEM is 5. '
+                       'Live tunable.', valid='0 up to below IAC maximum position')
     scalar('IAC home timeout', 0x91C, 16, 'ms', 3000, 10000, category='Idle')
     scalar('IAC homing steps', 0x93C, 16, 'steps', 0, 800, category='Idle',
            description='Closing steps driven at key-on to find the end stop; that point becomes position 0. '
@@ -352,6 +394,30 @@ def generate():
     scalar('Narrowband minimum target AFR', 0x8C8, 8, 'AFR', 0, 25.5, 'X/10', 1, 'Closed loop (STFT)',
            description='Narrowband trim only runs while target AFR is inside this window.')
     scalar('Narrowband maximum target AFR', 0x8C9, 8, 'AFR', 0, 25.5, 'X/10', 1, 'Closed loop (STFT)')
+    scalar('Narrowband sensor drop time', 0xAB9, 8, 's', 0, 25.5, 'X/10', 1, 'Closed loop (STFT)',
+           description='Trim runs only with a sensor that has shown a signal outside the silent window for 0.2 s '
+                       'since the start. A signal that then stays inside the window this long counts as lost: '
+                       'trim goes to neutral. 0 = no check, a cold or dead sensor drives the trim to its limit '
+                       '(firmware 0.0.9 and older behaviour). Live tunable.')
+    scalar('Narrowband silent window, low', 0xABA, 8, 'mV', 0, 1000, 'X*5', category='Closed loop (STFT)',
+           description='Lower edge of the window around the voltage of a cold or disconnected sensor.',
+           valid='50 mV up to below the high edge while the check is on')
+    scalar('Narrowband silent window, high', 0xABB, 8, 'mV', 0, 1000, 'X*5', category='Closed loop (STFT)',
+           description='Upper edge of the window around the voltage of a cold or disconnected sensor.',
+           valid='up to 1000 mV while the check is on')
+    flag('Narrowband trim by engine speed', 0xAB8, 0x04, ['Closed loop (STFT)', 'Feature switches'],
+         'On: at each lean/rich switch the trim jumps once and then ramps slowly the same way, by the three '
+         'tables below, as in the OEM ECU. Off: narrowband trim step every update interval. Not used with a '
+         'wideband. Use with the sensor drop time.')
+    stft_rpm = (0xAE0, 8, 16, 'RPM', False)
+    table('Narrowband trim ramp', 0xAF0, 8, '%/s', stft_rpm, equation='X/10', decimals=1, high=25.5,
+          category='Closed loop (STFT)', description='Slow trim change between switches.',
+          valid='0.1..25.5 %/s while the switch is on')
+    table('Narrowband trim jump', 0xAF8, 8, '%', stft_rpm, equation='X/20', decimals=2, high=12.75,
+          category='Closed loop (STFT)', description='Trim change at an accepted lean/rich switch.')
+    table('Narrowband switch lockout', 0xB00, 8, 'ms', stft_rpm, equation='X*10', high=2550,
+          category='Closed loop (STFT)',
+          description='After an accepted switch further switches are ignored for this long; the ramp goes on.')
     scalar('Wideband trim gain', 0x90C, 16, '1/s', 0, 2, 'X/1000', 3, 'Closed loop (STFT)',
            description='Trim change per second for a 100% relative AFR error.')
     scalar('Wideband AFR deadband', 0x8C1, 8, 'AFR', 0, 25.5, 'X/10', 1, 'Closed loop (STFT)')
@@ -440,7 +506,9 @@ def generate():
         ('AE TPS-rate axis', 0x740, 8, 16, '%/s', False, 0, 10000, 'acceleration multiplier'),
         ('AE previous-TPS axis', 0x750, 6, 8, '%', False, 0, 100, 'acceleration multiplier'),
         ('AE RPM axis', 0x789, 8, 16, 'RPM', False, 0, 12000, 'acceleration RPM modifier'),
-        ('Idle RPM-error axis', 0x610, 8, 16, 'RPM', True, -3000, 3000, 'idle spark correction')]:
+        ('Idle RPM-error axis', 0x610, 8, 16, 'RPM', True, -3000, 3000, 'idle spark correction'),
+        ('Closed-throttle RPM axis', 0xAC4, 8, 16, 'RPM', True, -3000, 12000, 'closed-throttle advance'),
+        ('Narrowband trim RPM axis', 0xAE0, 8, 16, 'RPM', False, 0, 12000, 'narrowband trim by engine speed')]:
         breakpoints(*args)
     # ---- DTC switches
     codes = dtc_codes()

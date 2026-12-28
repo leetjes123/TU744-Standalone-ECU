@@ -139,6 +139,61 @@ static void test_injection(void) {
     safety_inhibit(INH_DEADLINE | INH_SYNC, 0);
     CHECK(PIN_INJ_1 && PIN_INJ_4 && !(CCM7 & 0xFFFU) && !ecu.authority.injector_active[0]);
 }
+/* A cranking pulse over 25 ms: the end compare lets whole T7 rounds pass with
+   the toggle disabled, then closes the injector in hardware. */
+static void long_pulse(u32 ticks, u8 rounds, u16 tail) {
+    u8 i;
+    setup(); ecu.control.mode = ENGINE_CRANKING;
+    ecu.authority.plan.dwell_us = 0;
+    ecu.rotation.normal = period_value = 6000; /* 208 rpm */
+    ecu.authority.plan.pulse_us = 65535U; ecu.authority.plan.long_ticks = ticks;
+    ecu.rotation.tooth = 0; capture_schedule_counter = 0;
+    board_schedule(0);
+    if (injector_phase[0] != 1U) { /* phase too far ahead: start it directly */
+        injection_at = 5000; injection_window = ticks;
+        CHECK(hal_injector_start(0, ticks) == 1U && hal_injector_start(1, ticks) == 1U);
+        CHECK(hal_injector_start(2, ticks) == 1U && hal_injector_start(3, ticks) == 1U);
+        for (i = 0; i < 4U; i++) ecu.authority.injector_active[i] = 1;
+    }
+    CHECK(injector_rounds[0] == rounds && (u16)(injector_end[0] - injection_at) == tail);
+    T7 = injection_at; PIN_INJ_1 = PIN_INJ_4 = PIN_INJ_3 = PIN_INJ_2 = 0;
+    injector0_isr(); injector1_isr(); injector2_isr(); injector3_isr();
+    for (i = rounds; i > 1U; i--) {
+        CHECK((CCM7 & 0xFFFU) == 0x444U && (CCM5 & 0xF000U) == 0x4000U); /* no toggle */
+        CHECK(CC30 == injector_end[0] && CC23 == injector_end[3]);
+        CHECK(ecu.authority.injector_active[0] && !PIN_INJ_1 && injector_phase[0] == 2);
+        T7 = CC30; injector0_isr(); injector1_isr(); injector2_isr(); injector3_isr();
+    }
+    CHECK((CCM7 & 0xFFFU) == 0x555U && (CCM5 & 0xF000U) == 0x5000U);
+    CHECK(!PIN_INJ_1 && !PIN_INJ_2 && ecu.authority.injector_active[0]);
+}
+static void long_pulse_end(void) {
+    T7 = CC30; PIN_INJ_1 = PIN_INJ_4 = PIN_INJ_3 = PIN_INJ_2 = 1;
+    injector0_isr(); injector1_isr(); injector2_isr(); injector3_isr();
+    CHECK(!(CCM7 & 0xFFFU) && !(CCM5 & 0xF000U) && !injector_phase[0] && !injector_phase[3]);
+    CHECK(!ecu.authority.injector_active[0] && !ecu.authority.injector_active[3]);
+    CHECK(!ecu.authority.late_events && !ecu.authority.inhibits);
+}
+static void test_long_injection(void) {
+    long_pulse(31251UL, 1, 31251U); long_pulse_end();
+    long_pulse(60000UL, 1, 60000U); long_pulse_end();
+    long_pulse(65536UL, 2, INJECTOR_ROUND_MIN); long_pulse_end(); /* tail kept clear of the start */
+    long_pulse(125000UL, 2, 59464U); long_pulse_end();
+    long_pulse(312500UL, 5, 50356U); long_pulse_end();
+    /* Sync loss closes it at once in every round. */
+    long_pulse(125000UL, 2, 59464U); safety_inhibit(INH_SYNC, 0);
+    CHECK(PIN_INJ_1 && PIN_INJ_4 && PIN_INJ_3 && PIN_INJ_2 && !(CCM7 & 0xFFFU) && !(CCM5 & 0xF000U));
+    CHECK(!injector_phase[0] && !ecu.authority.injector_active[0]);
+    /* The engine catches: the running plan does not touch the open pulse. */
+    long_pulse(312500UL, 5, 50356U);
+    ecu.control.mode = ENGINE_RUNNING; ecu.authority.plan.long_ticks = 0; ecu.authority.plan.pulse_us = 5000;
+    CHECK(injector_phase[0] == 2 && ecu.authority.injector_active[0]); long_pulse_end();
+    /* Without a long plan the 25 ms limit stands. */
+    setup(); injection_at = 5000; injection_window = INJECTOR_LONG_TICKS;
+    CHECK(!hal_injector_start(0, 31251UL) && hal_injector_start(0, 31250UL) == 1U);
+    CHECK(!injector_rounds[0] && injector_end[0] == (u16)(5000U + 31250U));
+    ecu.authority.plan.long_ticks = 40000UL; CHECK(!hal_injector_start(1, INJECTOR_LONG_TICKS + 1UL));
+}
 static void queue_injection(u32 origin) {
     setup();
     ecu.authority.plan.dwell_us = 0; /* isolate the injector owner */
@@ -425,7 +480,7 @@ static void test_output_faults(void) {
     safety_inhibit(INH_OUTPUT, 0); CHECK(hal_outputs_off());
 }
 int main(void) {
-    test_ignition(); test_injection(); test_pending_injection(); test_fine_and_reschedule();
+    test_ignition(); test_injection(); test_long_injection(); test_pending_injection(); test_fine_and_reschedule();
     test_charge_revocation(); test_feedback_policy(); test_output_faults();
     test_split(); test_rotation_boundaries();
     printf("PASS %u staged-output/decoder assertions\n", checks);

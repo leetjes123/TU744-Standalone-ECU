@@ -282,6 +282,35 @@ preserves graph settings and does not interrupt an active CSV recording.
 Unavailable or stale live data is not shown as fresh. A lost connection requires
 reconnecting; live tuning does not resume automatically.
 
+## Settings after the stock ROM (firmware 0.0.10-test1)
+
+These settings need firmware 0.0.10-test1 or later. In older tunes they are all
+zero and off. Fill the tables before you turn a switch on; the ECU refuses a
+switch whose table or RPM axis is empty. An axis of only zeros can be filled
+from the last point back to the first.
+
+| Page | Switch | Settings |
+|---|---|---|
+| Starting & Warm-Up | After-start by revolutions | After-start extra fuel, After-start decay |
+| Starting & Warm-Up | none | Longest cranking pulse; Cranking VE now goes to 4000 % |
+| Ignition | Closed-throttle ignition table | Closed-throttle advance, minimum advance, fade |
+| Idle Control | none | IAC minimum position, Idle closing gain and its threshold |
+| Closed-Loop Fuel Control | none | Narrowband sensor drop time and silent window |
+| Closed-Loop Fuel Control | Narrowband trim by engine speed | Narrowband trim ramp, jump, switch lockout |
+
+- Firmware 0.0.9 ignores these settings, but refuses a tune with Cranking VE
+  above 1000 %. Wizard 0.0.9 does the same.
+- "Idle spark correction" is added to the closed-throttle table. When you turn
+  that table on, set the correction again: on the idle target the sum of the two
+  is the idle advance.
+- After-start above 255 % shows as 255 in the live data, and a cranking pulse
+  above 65.5 ms as 65.5 ms.
+- With "Sync loss recovery window" at 0, a crank sync loss while driving counts
+  as a new start, and the after-start fuel begins again: on a cold engine up to
+  three times the normal fuel. Use for example 500 ms.
+- The oxygen sensor codes for missing switches now count only while the target
+  AFR equals the stoichiometric AFR, with every tune.
+
 ## Autotune suggestions
 
 The **Autotune** tab learns VE corrections from live data or from a recorded CSV
