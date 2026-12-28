@@ -53,9 +53,9 @@ DTC_EVENTS = [
     (0x68, (1, 2, 8), 'Vehicle speed sensor', ''),
     (0x27, (1, 2), 'Fuel trim at its lean/rich limit',
      'STFT held at its limit for "Fuel-trim limit time".'),
-    (0x2D, (1,), 'Upstream O2 sensor circuit (narrowband only)',
-     'No switching during the activity window while the target AFR is stoichiometric and trim is '
-     'allowed, or invalid signal.'),
+    (0x2D, (1,), 'Upstream O2 sensor circuit',
+     'Narrowband: no switching during the activity window while the target AFR is stoichiometric and '
+     'trim is allowed, or invalid signal. Wideband: the stuck sensor check has tripped; needs that check.'),
     (0x45, (1, 2, 4, 8), 'Upstream O2 sensor signal (narrowband only)', ''),
     (0x3F, (1,), 'Upstream O2 slow response, lean to rich (narrowband only)', ''),
     (0x40, (1,), 'Upstream O2 slow response, rich to lean (narrowband only)', ''),
@@ -423,6 +423,24 @@ def generate():
     scalar('Wideband AFR deadband', 0x8C1, 8, 'AFR', 0, 25.5, 'X/10', 1, 'Closed loop (STFT)')
     scalar('Wideband maximum trim step', 0x8CD, 8, '%', 0, 199, 'X/1.28', 2, 'Closed loop (STFT)',
            description='Largest change per update. 0 means unlimited.')
+    scalar('Wideband stuck: trim travel', 0xADC, 8, '%', 0, 40, 'X', category='Closed loop (STFT)',
+           description='If the trim moves this far one way, for at least 3 s, and the measured AFR stays within the '
+                       'change below, the sensor counts as stuck: trim goes to neutral until the reading moves '
+                       'again. 0 = no check, a stuck wideband drives the trim to its limit (firmware 0.0.9 and '
+                       'older behaviour). For example 12 %. Live tunable.',
+           valid='3 % up to the distance from 100 % to both trim limits')
+    scalar('Wideband stuck: smallest AFR change', 0xADD, 8, 'AFR', 0, 2.9, 'X/10', 1, 'Closed loop (STFT)',
+           description='A reading that changes by more than this is alive. For example 0.3.',
+           valid='0.1 up to half the change the trim travel should cause (0.8 at 12 %)')
+    scalar('Wideband overrun check: lean limit', 0xADE, 8, 'AFR', 0, 24.9, 'X/10', 1, 'Closed loop (STFT)',
+           description='During the overrun fuel cut the reading must rise to this AFR. If it does not within the '
+                       'time below, trim stays off until a later overrun passes or the key is switched off. '
+                       '0 = no check. For example 18.0 with a 10-20 AFR sensor. Live tunable.',
+           valid='16.0 up to below the AFR at 5 V')
+    scalar('Wideband overrun check: time', 0xADF, 8, 's', 0, 10, 'X/10', 1, 'Closed loop (STFT)',
+           description='Length of fuel cut after which the reading must have been lean. Shorter cuts are not '
+                       'judged. For example 2.0 s.',
+           valid='0.5 to 10 s while the check is on')
     # ---- Oxygen sensor and wideband
     flag('Wideband oxygen sensor', 0x600, 0x01, 'Oxygen sensor and wideband',
          'Off: narrowband on AN6. On: 0-5 V wideband controller output on AN6; requires '

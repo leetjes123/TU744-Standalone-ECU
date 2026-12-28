@@ -12,9 +12,10 @@ keil = Path(os.environ.get('KEIL_C166', str(Path.home() / 'AppData/Local/Keil_v5
 fields = {name: f'offsetof(Ecu,{name})' for name in ['cal', 'rotation', 'authority', 'sensors', 'control']}
 for typ, members in [('Calibration', ['bytes']), ('Rotation', ['rpm']),
                      ('Authority', ['plan']), ('EnginePlan', ['requested_us', 'pulse_us', 'rpm', 'long_ticks']),
-                     ('Controls', ['mode', 'running_at', 'afterstart', 've', 'ae_percent', 'ae_peak']),
+                     ('Controls', ['mode', 'running_at', 'afterstart', 've', 'ae_percent', 'ae_peak',
+                                  'key_on', 'target_afr', 'dfco', 'applied_trim', 'trim_enabled', 'wideband_stale']),
                      ('Sensor', ['value', 'quality']),
-                     ('Sensors', ['tps', 'clt', 'iat', 'battery', 'map'])]:
+                     ('Sensors', ['tps', 'clt', 'iat', 'battery', 'map', 'oxygen', 'afr10', 'wideband_ready'])]:
     fields.update({f'{typ}.{member}': f'offsetof({typ},{member})' for member in members})
 probe = out / 'layout.c'
 probe.write_text('#include "ecu.h"\n#include <stddef.h>\nconst u16 layout[]={' +
@@ -162,4 +163,52 @@ table(0x799, 0, 8); ae(264, 200, 100)
 table(0x799, 255, 8); table(0x759, 255, 48); ae(274, 300, 495)
 ae(284, 300, 100, quality=4)
 ae(294, 300, 100); ae(304, 300, 100)
-print(f'PASS {checks} linked C167 fuel/AE cases: VE, multiplicative enrichment, wrap, saturation, neutral recovery')
+
+# Wideband check: a stuck reading, a sensor that answers, and the overrun cut.
+def wideband(now, ms, afr):
+    # afr is the reading, or for a live sensor the mixture without trim.
+    for now in range(now + 100, now + ms + 1, 100):
+        trim = mem.read16(control + layout['Controls.applied_trim'])
+        mem.write16(base + layout['sensors'] + layout['Sensors.afr10'], afr if afr > 0 else -afr * 1024 // trim)
+        mem.write16(0x383e00, plan >> 14)
+        target.call('lambda_update', {8: now & 65535, 9: now >> 16, **pointer(cal, 10), 12: plan & 0x3fff})
+    return now, mem.read8(control + layout['Controls.wideband_stale']), mem.read16(control + layout['Controls.applied_trim'])
+
+
+def wideband_setup(travel, span, lean, time):
+    setup()
+    for at, value in {0x5D4: 0x20, 0x600: 1, 0x601: 100, 0x602: 200, 0x730: 10, 0x731: 160, 0x732: 96, 0x7BE: 60,
+                      0x7BF: 0, 0x8C1: 1, 0x8C7: 0, 0x8CD: 0, 0xADC: travel, 0xADD: span, 0xADE: lean, 0xADF: time}.items():
+        mem.write8(cal + at, value)
+    be16(0x7BA, 0); be16(0x7BC, 12000); be16(0x90C, 500)
+    sensor('clt', 90); sensor('tps', 0); sensor('oxygen', 147)
+    mem.write16(control + layout['Controls.running_at'], 0); mem.write16(control + layout['Controls.running_at'] + 2, 0)
+    for name, value in {'mode': 2, 'key_on': 1, 'dfco': 0}.items():
+        mem.write8(control + layout[f'Controls.{name}'], value)
+    for name, value in {'afterstart': 100, 'ae_percent': 100, 'target_afr': 147, 'applied_trim': 1024}.items():
+        mem.write16(control + layout[f'Controls.{name}'], value)
+    mem.write8(base + layout['sensors'] + layout['Sensors.wideband_ready'], 1)
+    return 65000 # the 16-bit part of the time wraps in every case
+
+
+def expect(result, stale, low, high):
+    global checks
+    assert result[1] == stale and low <= result[2] <= high, result
+    checks += 1
+    return result[0]
+
+
+now = wideband_setup(0, 0, 0, 0); expect(wideband(now, 12000, 160), 0, 1280, 1280)
+now = expect(wideband(wideband_setup(12, 3, 0, 0), 2900, 160), 0, 1130, 1160)
+now = expect(wideband(now, 5000, 160), 1, 1024, 1024)
+now = expect(wideband(now, 1000, 164), 0, 1040, 1090)
+now = expect(wideband(wideband_setup(12, 3, 0, 0), 5000, 130), 1, 1024, 1024)
+now = expect(wideband(wideband_setup(12, 3, 180, 20), 30000, -168), 0, 1155, 1175)
+now = expect(wideband(now, 30000, -126), 0, 870, 890)
+now = expect(wideband(wideband_setup(0, 0, 180, 20), 100, 147), 0, 1024, 1024)
+mem.write8(control + layout['Controls.dfco'], 1)
+now = expect(wideband(now, 1900, 147), 0, 1024, 1024)
+now = expect(wideband(now, 400, 147), 2, 1024, 1024)
+mem.write8(control + layout['Controls.dfco'], 0); now = expect(wideband(now, 5000, 160), 2, 1024, 1024)
+mem.write8(control + layout['Controls.dfco'], 1); now = expect(wideband(now, 300, 190), 0, 1024, 1024)
+print(f'PASS {checks} linked C167 fuel/AE cases: VE, multiplicative enrichment, wrap, saturation, neutral recovery, wideband check')

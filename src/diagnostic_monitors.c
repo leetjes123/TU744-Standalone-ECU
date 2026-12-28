@@ -519,7 +519,14 @@ static void narrowband_events(DiagnosticMonitors *m, OemDtcState *events,
     u16 slow_ms = get16(cal + CAL_DTC_O2_SLOW_MS);
     u8 side, active, at_limit, lean, rich;
     if (cal[0x600]) {
-        mode_unavailable(m, events, 0x2DU);
+        /* Of these a wideband has only the check for a stuck reading. */
+        if (cal[CAL_WB_TRAVEL] || cal[CAL_WB_CUT_AFR])
+            ingest(m, events, cal, 0x2DU,
+                   ecu.control.wideband_stale ? MONITOR_FAIL
+                   : ecu.control.oxygen_known && ecu.sensors.oxygen.quality == QUALITY_VALID
+                       ? MONITOR_PASS : MONITOR_UNKNOWN, 1U);
+        else
+            mode_unavailable(m, events, 0x2DU);
         mode_unavailable(m, events, 0x3FU);
         mode_unavailable(m, events, 0x40U);
         mode_unavailable(m, events, 0x45U);

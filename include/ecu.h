@@ -86,7 +86,7 @@ typedef char check_u32[(sizeof(u32) == 4) ? 1 : -1];
 /* Idle feedback starts its target at engine rpm and decays to the table with
    this time constant; 10 ms units, zero = table target from the start. */
 #define CAL_IDLE_TARGET_TAU 0x97BU
-/* ---- 0xAB8..0xB2F: settings after the TU5JP ROM (docs/STOCK-BEHAVIOUR.md).
+/* ---- 0xAB8..0xB2F: settings after the TU5JP ROM.
    All zero keeps the behaviour of firmware 0.0.9. */
 #define CAL_TU5 0xAB8U /* CTL_* switches */
 #define CTL_AFTERSTART_REVS 0x01U /* after-start from CAL_ASE_*, by revolutions */
@@ -116,6 +116,17 @@ typedef char check_u32[(sizeof(u32) == 4) ? 1 : -1];
 #define CAL_CLOSED_SPARK_FADE 0xAC2U
 #define CAL_CLOSED_SPARK_AXIS 0xAC4U
 #define CAL_CLOSED_SPARK 0xAD4U
+/* Wideband check: a reading that sticks at a plausible AFR. Trim that has
+   moved this far (percent) while the reading stayed within the span (0.1 AFR)
+   got no answer; during an overrun cut the reading must reach the lean limit
+   (0.1 AFR) within the time (0.1 s). Percent or limit 0 = that check is off. */
+#define CAL_WB_TRAVEL 0xADCU
+#define CAL_WB_SPAN 0xADDU
+#define CAL_WB_CUT_AFR 0xADEU
+#define CAL_WB_CUT_TIME 0xADFU
+#define WB_ANSWER_MS 3000UL /* exhaust transport and sensor lag at idle, with margin */
+#define WB_STALE_TRIM 1U
+#define WB_STALE_CUT 2U
 /* Narrowband trim over rpm: ramp 0.1 %/s, jump 0.05 %, lockout 10 ms. */
 #define CAL_STFT_AXIS 0xAE0U
 #define CAL_STFT_RAMP 0xAF0U
@@ -347,6 +358,12 @@ typedef struct {
        trim_allowed = every trim condition except the sensor itself. */
     u8 oxygen_ready, oxygen_known, trim_allowed;
     u32 oxygen_at;
+    /* Wideband check: WB_STALE_* verdicts, the readings and the trim since
+       wideband_since, and the last pass without the overrun cut. */
+    u8 wideband_stale, wideband_seeded;
+    u16 wideband_low, wideband_high;
+    s32 wideband_trim;
+    u32 wideband_since, wideband_cut_at;
     u32 trim_switch_at; /* last accepted lean/rich switch (CTL_STFT_RAMP) */
     u16 trim_remainder;
     /* After-start by revolutions: start it belongs to, coolant then, and the

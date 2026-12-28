@@ -187,6 +187,19 @@ u8 cal_validate(const u8 *c, u16 *error) {
     if (c[CAL_O2_DROP] && (c[CAL_O2_SILENT_LOW] < 10U || c[CAL_O2_SILENT_LOW] >= c[CAL_O2_SILENT_HIGH] ||
                            c[CAL_O2_SILENT_HIGH] > 200U))
         return fail(error, CAL_O2_SILENT_LOW);
+    if (c[CAL_WB_TRAVEL] &&
+        (c[CAL_WB_TRAVEL] < 3U || c[CAL_WB_TRAVEL] > 40U ||
+         (c[0x600] && (c[CAL_WB_TRAVEL] * 32U > (c[0x731] - 128U) * 25U ||
+                       c[CAL_WB_TRAVEL] * 32U > (128U - c[0x732]) * 25U))))
+        return fail(error, CAL_WB_TRAVEL); /* the trim limits must allow it */
+    if (c[CAL_WB_TRAVEL] &&
+        (!c[CAL_WB_SPAN] || c[CAL_WB_SPAN] * 200U > c[CAL_WB_TRAVEL] * 147U))
+        return fail(error, CAL_WB_SPAN); /* at most half the answer of a good sensor */
+    if (c[CAL_WB_CUT_AFR] &&
+        (c[CAL_WB_CUT_AFR] < 160U || (c[0x600] && c[CAL_WB_CUT_AFR] >= c[0x602])))
+        return fail(error, CAL_WB_CUT_AFR);
+    if (c[CAL_WB_CUT_AFR] && (c[CAL_WB_CUT_TIME] < 5U || c[CAL_WB_CUT_TIME] > 100U))
+        return fail(error, CAL_WB_CUT_TIME);
     if (c[CAL_IAC_MIN] >= get16(c + CAL_IAC_MAX))
         return fail(error, CAL_IAC_MIN);
     if (get16(c + CAL_IDLE_CLOSE_KI) > 30000U)

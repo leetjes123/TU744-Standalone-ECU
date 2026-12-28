@@ -1,8 +1,9 @@
 Not run or known failing for this package:
 - BENCH AND ENGINE: 0.0.10 was never run on a real ECU, a bench or an engine; for the 0.0.9 changes no such test is recorded either
 - Tuning Wizard 0.0.10 against a real ECU
-- Keil comparison of the draft maps: run on 0.0.10-test1, which differs only in its version text; three cold starts were repeated on 0.0.10
-- Emulator tests run on 0.0.10-test1 and not repeated on this binary: crank path spike cases, scheduler regressions (fuel, load, gap, race, tuning)
+- Keil comparison of the draft maps: run on 0.0.10-test1, which has no wideband sensor check and is otherwise the same code; three cold starts were repeated on the first 0.0.10 files, also without that check
+- Wideband sensor check: tested natively, on C167 code in the emulator and with a simulated engine and sensor; its starting values were never tried on a car
+- Emulator tests run on 0.0.10-test1 and not repeated on this binary: crank path spike cases, scheduler regressions (fuel, load, gap, race)
 - Foreground boot at 250 rpm: runs without faults, but the time limit of the test is too short to count 12 turns
 - Known failing, the same on 0.0.9: tests/test_iac_hold.py, tests/test_lifecycle_target.py, tests/test_audit_target.py
 - Known failing, the same on 0.0.9: tests/test_foreground_target.py stops at the brief DEADLINE inhibit after boot (verification/foreground_image shows the boot without that stop)

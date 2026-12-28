@@ -95,7 +95,7 @@ def generate():
         if offset == 0x8C2: dep(0xAB8, 4, 0, 'Replaced by narrowband trim by engine speed')
         if offset in (0xAC1, 0xAC2): dep(0xAB8, 2, 2, 'Enable closed-throttle ignition table')
         if offset in (0xABD, 0xABE): dep(0x5D8, 255, 1, 'Select PI idle control')
-        if offset in (0x601, 0x602, 0x8C1, 0x8CD, 0x926): dep(0x600, 255, 1, 'Select wideband oxygen input')
+        if offset in (0x601, 0x602, 0x8C1, 0x8CD, 0x926, 0xADC, 0xADD, 0xADE, 0xADF): dep(0x600, 255, 1, 'Select wideband oxygen input')
         if offset in (0x8C2, 0x8C3, 0x8C4, 0x8C7, 0x8C8, 0x8C9): dep(0x600, 255, 0, 'Select narrowband oxygen input')
         if offset in (0x928, 0x92A, 0x92C, 0x92E): dep(0x926, 255, 1, 'Enable wideband qualification')
         if offset in (0x630, 0x632): dep(0x5D8, 255, 1, 'Select PI idle control')

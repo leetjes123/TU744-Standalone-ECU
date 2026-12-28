@@ -5,6 +5,11 @@
 > that switches the injectors. Do not start or drive an engine on it before the
 > bench test below. For normal use, stay on 0.0.8.
 
+**The files were replaced on 2026-12-28** to add the wideband sensor check. The
+version number is the same. If you downloaded 0.0.10 before that, download it
+again: `TU744_0.0.10_M95080.bin` now starts with SHA-256 `195b888ee5a8f0e7`, the first
+one with `8eb941d5544ce9b5`. Use the Wizard from the same package.
+
 Identity: `TU744 0.0.10`. Calibration schema 5, 3072 bytes, unchanged; no
 migration is needed. The package includes Tuning Wizard 0.0.10.
 
@@ -36,8 +41,16 @@ Fuel pump off, injectors out of the engine or replaced by test loads:
 All settings are live tunable, in `0xAB8..0xB2F`, and off at 0.
 
 - **Narrowband sensor check.** Trim needs a live sensor signal. If the signal
-  stays in the silent window, the trim goes to neutral. **Narrowband only:** a
-  wideband signal that sticks at a believable AFR is still not detected.
+  stays in the silent window, the trim goes to neutral.
+- **Wideband sensor check**, for a reading that sticks at a believable AFR. While
+  a check has tripped, the trim is neutral and P0130 is set, if that code is on.
+  - **Stuck:** the trim moved by a set amount and the AFR did not change.
+  - **Overrun:** the fuel is cut and the reading does not go lean in time.
+
+  Starting values are in the operator manual. They come from a simulated engine
+  and sensor, not from a car. A reading stuck close to the target AFR is found
+  only by the overrun check. Leave that check off if another system can still
+  give fuel during the cut, such as some LPG systems.
 - **After-start enrichment by crank revolutions**, from the coolant temperature
   at the start.
 - **Closed-throttle ignition table** with its own minimum and fade.

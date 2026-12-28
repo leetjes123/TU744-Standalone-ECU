@@ -1997,6 +1997,11 @@ int main(void) {
     test_closed_spark();
     test_idle_valve_limits();
     test_crank_pulse();
+    test_wideband_trim_answer();
+    test_wideband_healthy();
+    test_wideband_overrun();
+    test_wideband_monitor();
+    test_wideband_limits();
     test_tu5_limits();
     test_knock();
     test_idle_dfco();

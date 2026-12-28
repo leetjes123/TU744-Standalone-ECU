@@ -13,7 +13,7 @@
   "source_sha256": {
     "include/control.h": "77dc88b2e72e4879af3774390cefb108f71e031d6019149b6c3e1dca88e44413",
     "include/diagnostic_monitors.h": "5476c8ccdb13bc03368ee92ba12a955442b2b738ebf9a8a16136a6d93225422c",
-    "include/ecu.h": "5daabcdb98a7e2616a137c30d0fbd2876b5ccc4b6659e077c62a4eb674bd3752",
+    "include/ecu.h": "99decd2423ae32dd09ff33636784b877768c36b1a8c086ef1bcee4362e3bdbca",
     "include/faults.h": "c378c0acea8b18320198042e8f9e4ef94fc9b45de68458903188cecf20b965bf",
     "include/iac_hold.h": "cf5ac7ffbca02dd3126aff85080a98fb3fbcb6a3b1f798b17c44dd8dcb2e6ad1",
     "include/identity.h": "b8adba3aca55186ff743ddccc97a2d3edbbef1f4f9d64e3ebad9cc46375e21c9",
@@ -33,8 +33,8 @@
     "include/storage_layout.h": "f70f3ebfd68e78e6e12ee316b9b0eab262ad138b019379f39a463ccb89d9bb07",
     "src/acceleration.c": "adbb4995bb352908ccddd723669f57be6d5107f909a301e32dea55a88ebd4e35",
     "src/auxiliary.c": "f84c708d0cb0af90edf27f274b1aff5551e9955b2812a3858fe5c26a354c5cee",
-    "src/calibration.c": "c91cce72844c8f1134481661af9138c7043f1864ede839dcce84f02b04682bbe",
-    "src/diagnostic_monitors.c": "53ca14771ee93760c84edaf69c38df67f9a1737c51603ca47ec34c815491c625",
+    "src/calibration.c": "25b900e01995d86991167357b2f09ce69a1a4f4bfd8cc586161e7e1f68c7dcdb",
+    "src/diagnostic_monitors.c": "22cd2305733a08d6c84658cf3f0eac182d502029ad728af2a8aaa56871a9530a",
     "src/engine_state.c": "47dfd6d2900fb51cd2c73b1f3769e2aa19f4edea5be3d2c01eb68d72b15d28a1",
     "src/faults.c": "182be0139ae48fdbc248279ed13ad55af098efa56b439b8e8af264cc300bd710",
     "src/fuel.c": "0c7ec5b0e3d3e6b208c0dacd1db5d95a00b68656f104612e7f8f8306c1e922b6",
@@ -43,7 +43,7 @@
     "src/idle.c": "b0d065ae1ac180ebed2320829dc5f9cb37945415130bedd99673ff4f46e9ebf2",
     "src/knock.c": "19820d1011fce5cdfedf95d7dd3616bcecd04a8053ce4f10877c53c3039d8205",
     "src/knock_defaults.inc": "581f776499b5a92d4a3d5c8bc477e3560efd72d980b00f7da56c945ad3793b06",
-    "src/lambda.c": "6d774506fa4d97104a8ad6c85ce528ebf21aa30b36d725ecb2a10b31b2e14d9b",
+    "src/lambda.c": "1d8d3d38e4e70d3f1b16b3e532ddad9cf6264f90a8b047da1f28bf729b337b24",
     "src/math.c": "293484c3060166a515326972c623326cf42220f65b11812a68720bab1d358651",
     "src/oem_adc.c": "ce6af04f61d685152b0ec0dcfbddf1a7708409998004c55a3de66a4984177d26",
     "src/oem_cadence.c": "c82b18ae1bc0aad03a2ac0a6abf71d36c91c6f34694abe54690f96f771728f0f",
@@ -103,13 +103,13 @@
     "BIN/OH166.EXE": "6c64a72e6ceecec6ffa11da5f9c3abe1e4eb2947b4cc748147e60014fbabac0f",
     "LIB/C167L.LIB": "805e846dfb40a5d8505498fca12b6ec2f20d6cf632309219f23fb2bb0fde7786"
   },
-  "binary_sha256": "2b28ba4229f71bc23f6c8472afc5ddcad17fa1a5cabfcfff30c315aea2f9f2d6",
+  "binary_sha256": "802cded31c812d794e628615e1e2fe3ac27afac11a8f485f2a072b80ea8c9b17",
   "binary_bytes": 524288,
   "artifacts_sha256": {
-    "build.log": "28dd4529f0ef14154773f554305e7ae2ef47396e5b0d2f41de6092776ffb1ff4",
+    "build.log": "e9b0ce5a89fb92ca4fb2e61ff872043cc16b2860713b6ae5773284ddbfbb1f08",
     "firmware.lnp": "9ace15e3006ee7231ad16a88cd5bf8b1e67e9761a0ea81f641c263f7df37360c",
-    "TU5JP.H86": "7baf1791437b7569552adf2874044c9c6aa528d69c6c1f14e38b5fa4eedc36a4",
-    "TU5JP.m66": "eca9269b8fa0d67e638910470f3dc0c3034e8c14771f4be2a29759326e020012",
-    "TU5JP_STOCK95080_EXPERIMENTAL.bin": "2b28ba4229f71bc23f6c8472afc5ddcad17fa1a5cabfcfff30c315aea2f9f2d6"
+    "TU5JP.H86": "1916561a78a2338018f4c94d6181604e8303dad4d0cb1e76fe154a2bd657d6ff",
+    "TU5JP.m66": "6aa10b6bd7f52ee88a73c291887baa13eaefdc10a27eb64309faf97f334c0dd7",
+    "TU5JP_STOCK95080_EXPERIMENTAL.bin": "802cded31c812d794e628615e1e2fe3ac27afac11a8f485f2a072b80ea8c9b17"
   }
 }

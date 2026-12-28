@@ -118,6 +118,17 @@ int main() {
     // Its switch byte is never locked; the other settings follow their feature.
     c=original; CHECK(!DisabledReason(0xAB8,c.data) && DisabledReason(0xAC1,c.data)); CHECK(!DisabledReason(0xAC1,stockLike.data));
     CHECK(DisabledReason(0x8C2,stockLike.data));
+    // The wideband check depends on the trim limits and the AFR range as well.
+    CalBuffer wide=stockLike; {
+        unsigned char* d=wide.data; d[0x5D4]|=32; d[0x600]=1; d[0x916]|=1; d[0x601]=100; d[0x602]=200;
+        d[0x731]=160; d[0x732]=96; d[0xADC]=12; d[0xADD]=3; d[0xADE]=180; d[0xADF]=20;
+    }
+    CHECK(ValidateCalibration(wide).empty() && firmwareAccepts(ecu,wide));
+    for(int at:{0x600,0x601,0x602,0x731,0x732,0xADC,0xADD,0xADE,0xADF}) for(int value=0;value<256;++value) {
+        c=wide; c.data[at]=(unsigned char)value;
+        CHECK(ValidateCalibration(c).empty()==firmwareAccepts(ecu,c)); ++checks;
+    }
+    for(int at=0xADC;at<0xAE0;++at) { CHECK(DisabledReason(at,stockLike.data)); CHECK(!DisabledReason(at,wide.data)); }
     c=original; c.data[0x100]=255; c.data[0x200]=0; CHECK(ValidateCalibration(c).size()>=2);
     // Strict compact decoding, signed units, no identity field or legacy alias.
     reset(); MonitorData m;

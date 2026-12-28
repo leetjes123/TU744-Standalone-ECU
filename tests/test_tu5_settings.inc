@@ -334,6 +334,146 @@ static void test_crank_pulse(void) {
     ecu.rotation.rpm = 600;
     fuel_plan(150, &ecu.rotation, c, &p); CHECK(p.pulse_us == 25000 && !p.long_ticks);
 }
+/* Wideband check: a reading stuck at a plausible AFR. */
+static u32 wideband_run(u32 now, u32 ms, u16 afr) {
+    ecu.sensors.afr10 = afr;
+    return tu5_trim(now, ms, 2000, 2000);
+}
+static u8 *wideband_setup(u8 travel, u8 span, u8 cut_afr, u8 cut_time) {
+    u8 *c = tu5_setup();
+    c[0x600] = 1;
+    c[CAL_FLAGS] |= EQUIP_UPSTREAM_RELAY_HEATER;
+    c[0x601] = 100; c[0x602] = 200;
+    c[0x8C1] = 1; c[0x8CD] = 0; c[0x730] = 10;
+    put16(c + CAL_STFT_KI, 500);
+    c[CAL_WB_TRAVEL] = travel; c[CAL_WB_SPAN] = span;
+    c[CAL_WB_CUT_AFR] = cut_afr; c[CAL_WB_CUT_TIME] = cut_time;
+    ecu.control.key_on = 1;
+    ecu.sensors.wideband_ready = 1;
+    tu5_stopped(990);
+    return c;
+}
+static void test_wideband_trim_answer(void) {
+    Controls *s = &ecu.control;
+    u32 now;
+    u16 i;
+    /* All zero, as 0.0.9: a stuck lean reading takes the trim to its limit. */
+    (void)wideband_setup(0, 0, 0, 0);
+    now = wideband_run(1000, 60000, 160);
+    CHECK(s->trim_enabled && s->applied_trim == 1280 && !s->wideband_stale);
+    /* On: neutral as soon as 12 % and 3 s passed without an answer. */
+    (void)wideband_setup(12, 3, 0, 0);
+    now = wideband_run(1000, 2900, 160);
+    CHECK(s->trim_enabled && s->applied_trim > 1130 && !s->wideband_stale);
+    now = wideband_run(now, 300, 160);
+    CHECK(s->wideband_stale == WB_STALE_TRIM && !s->trim_enabled);
+    CHECK(s->applied_trim == 1024 && s->trim_q16 == 65536L && s->trim_allowed);
+    /* Noise within the span is no answer; a real move is, at once. */
+    for (i = 0; i < 600; i++) now = wideband_run(now, 100, (u16)(159U + i % 3U));
+    CHECK(s->wideband_stale && s->applied_trim == 1024);
+    now = wideband_run(now, 10, 155); CHECK(!s->wideband_stale);
+    now = wideband_run(now, 500, 155); CHECK(s->trim_enabled && s->applied_trim > 1024);
+    /* Stuck rich, the other way. */
+    (void)wideband_setup(12, 3, 0, 0);
+    now = wideband_run(1000, 4000, 130);
+    CHECK(s->wideband_stale == WB_STALE_TRIM && s->applied_trim == 1024);
+    /* Stuck, then a stall: still stuck. Key off gives it a new chance. */
+    s->mode = ENGINE_STOPPED; now = wideband_run(now, 1000, 130);
+    s->mode = ENGINE_RUNNING; now = wideband_run(now, 1000, 130); CHECK(s->wideband_stale);
+    s->key_on = 0; now = wideband_run(now, 10, 130); CHECK(!s->wideband_stale);
+}
+static void test_wideband_healthy(void) {
+    Controls *s = &ecu.control;
+    u32 now = 1000;
+    u16 i;
+    (void)wideband_setup(12, 3, 180, 20);
+    /* Resting on target for 20 minutes is right. */
+    now = wideband_run(now, 1200000UL, 147); CHECK(!s->wideband_stale && s->trim_enabled);
+    /* The mixture steps 14 % lean, then 14 % rich: the reading follows. */
+    for (i = 0; i < 6000; i++) {
+        now = wideband_run(now, 10, (u16)(147UL * 1167UL / s->applied_trim));
+        CHECK(!s->wideband_stale);
+    }
+    CHECK(s->applied_trim > 1150);
+    for (i = 0; i < 6000; i++) {
+        now = wideband_run(now, 10, (u16)(147UL * 880UL / s->applied_trim));
+        CHECK(!s->wideband_stale);
+    }
+    CHECK(s->applied_trim < 900);
+    /* The trim limits change under a resting reading: no trim travel. */
+    (void)wideband_setup(12, 3, 0, 0);
+    now = wideband_run(1000, 5000, 147);
+    s->trim_q16 = 80000L; s->wideband_trim = 80000L;
+    ecu.cal.bytes[0][0x731] = 130; now = wideband_run(now, 200, 160);
+    CHECK(!s->wideband_stale);
+    /* A narrowband is not judged by it. */
+    ecu.cal.bytes[0][0x600] = 0; ecu.cal.bytes[0][CAL_O2_DROP] = 0;
+    s->wideband_stale = WB_STALE_CUT; now = wideband_run(now, 10, 160);
+    CHECK(!s->wideband_stale && s->oxygen_ready);
+}
+static void test_wideband_overrun(void) {
+    Controls *s = &ecu.control;
+    u32 now;
+    (void)wideband_setup(0, 0, 180, 20);
+    now = wideband_run(1000, 1000, 147);
+    /* Shorter than the time: not judged, however often. */
+    s->dfco = 1; now = wideband_run(now, 1900, 147);
+    s->dfco = 0; now = wideband_run(now, 2000, 147);
+    s->dfco = 1; now = wideband_run(now, 1900, 147); CHECK(!s->wideband_stale);
+    now = wideband_run(now, 200, 147); CHECK(s->wideband_stale == WB_STALE_CUT);
+    /* Moving about at normal AFR does not clear it; air does. */
+    s->dfco = 0; now = wideband_run(now, 5000, 160); now = wideband_run(now, 5000, 130);
+    CHECK(s->wideband_stale == WB_STALE_CUT && !s->trim_enabled && s->applied_trim == 1024);
+    s->dfco = 1; now = wideband_run(now, 500, 180); CHECK(!s->wideband_stale);
+    s->dfco = 0; now = wideband_run(now, 2000, 150); CHECK(s->trim_enabled);
+    /* Pegged at the lean end stop reads as out of range, and is an answer. */
+    s->dfco = 1; now = wideband_run(now, 2200, 147); CHECK(s->wideband_stale == WB_STALE_CUT);
+    ecu.sensors.oxygen.quality = QUALITY_RANGE; ecu.sensors.wideband_ready = 0;
+    now = wideband_run(now, 10, 200); CHECK(!s->wideband_stale);
+    /* Without a valid signal there is nothing to judge. */
+    now = wideband_run(now, 10000, 100); CHECK(!s->wideband_stale);
+    /* Switched off on the running engine. */
+    ecu.sensors.oxygen.quality = QUALITY_VALID; ecu.sensors.wideband_ready = 1;
+    now = wideband_run(now, 2200, 147); CHECK(s->wideband_stale);
+    ecu.cal.bytes[0][CAL_WB_CUT_AFR] = 0; now = wideband_run(now, 10, 147); CHECK(!s->wideband_stale);
+}
+static void test_wideband_monitor(void) {
+    u8 *c = wideband_setup(12, 3, 0, 0);
+    u32 now = 1000;
+    narrowband_test_reset();
+    now = wideband_run(now, 1000, 160); narrowband_test_step(now);
+    CHECK(ecu.diagnostics.support[0x2D] && !narrowband_test_failed());
+    now = wideband_run(now, 3000, 160); narrowband_test_step(now);
+    CHECK(tu5_events.live[0x2D] & 1U);
+    CHECK(!ecu.diagnostics.support[0x45] && !ecu.diagnostics.support[0x3F] && !ecu.diagnostics.support[0x40]);
+    now = wideband_run(now, 100, 150);
+    /* No verdict from an invalid signal, a pass from a live one. */
+    ecu.sensors.oxygen.quality = QUALITY_RANGE;
+    narrowband_test_step(now); narrowband_test_step(now); narrowband_test_step(now);
+    CHECK(tu5_events.live[0x2D] & 1U);
+    ecu.sensors.oxygen.quality = QUALITY_VALID;
+    narrowband_test_step(now); narrowband_test_step(now); narrowband_test_step(now);
+    CHECK(!(tu5_events.live[0x2D] & 1U));
+    /* Both checks off: as before, no such fault for a wideband. */
+    c[CAL_WB_TRAVEL] = 0; narrowband_test_step(now); CHECK(!ecu.diagnostics.support[0x2D]);
+}
+static void test_wideband_limits(void) {
+    static const struct { u16 at; u8 bad, good; } bytes[] = {
+        {CAL_WB_TRAVEL, 2, 12}, {CAL_WB_TRAVEL, 26, 25}, {CAL_WB_TRAVEL, 41, 12},
+        {CAL_WB_SPAN, 0, 1}, {CAL_WB_SPAN, 9, 8},
+        {CAL_WB_CUT_AFR, 159, 160}, {CAL_WB_CUT_AFR, 200, 199},
+        {CAL_WB_CUT_TIME, 4, 5}, {CAL_WB_CUT_TIME, 101, 100}};
+    u8 *c = wideband_setup(12, 3, 180, 20);
+    u16 error, i;
+    CHECK(cal_validate(c, &error));
+    for (i = 0; i < sizeof(bytes) / sizeof(bytes[0]); i++) {
+        c[bytes[i].at] = bytes[i].bad; CHECK(!cal_validate(c, &error) && error == bytes[i].at);
+        c[bytes[i].at] = bytes[i].good; CHECK(cal_validate(c, &error));
+    }
+    c[CAL_WB_TRAVEL] = 12; c[0x731] = 141; /* +10 % at most */
+    CHECK(!cal_validate(c, &error) && error == CAL_WB_TRAVEL);
+    c[CAL_WB_TRAVEL] = 0; c[CAL_WB_SPAN] = 99; CHECK(cal_validate(c, &error));
+}
 static void test_tu5_limits(void) {
     static const struct { u16 at; u8 bad, good; } bytes[] = {
         {CAL_TU5, 8, 7}, {CAL_O2_SILENT_LOW, 9, 81}, {CAL_O2_SILENT_LOW, 120, 81},

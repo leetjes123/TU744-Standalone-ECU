@@ -55,7 +55,7 @@ Generating Code...
 operable program or batch file.
 PASS 901 non-blocking sensor/fault journal assertions
 PASS 473 audit-fix regression assertions
-PASS 3170072 assertions
+PASS 3182120 assertions
 test_ssc.c
 iac_hold.c
 Generating Code...

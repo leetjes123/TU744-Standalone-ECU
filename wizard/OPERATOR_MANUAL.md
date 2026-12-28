@@ -296,6 +296,7 @@ from the last point back to the first.
 | Ignition | Closed-throttle ignition table | Closed-throttle advance, minimum advance, fade |
 | Idle Control | none | IAC minimum position, Idle closing gain and its threshold |
 | Closed-Loop Fuel Control | none | Narrowband sensor drop time and silent window |
+| Closed-Loop Fuel Control | none | Wideband stuck: trim travel and smallest AFR change; Wideband overrun check: lean limit and time |
 | Closed-Loop Fuel Control | Narrowband trim by engine speed | Narrowband trim ramp, jump, switch lockout |
 
 - Firmware 0.0.9 ignores these settings, but refuses a tune with Cranking VE
@@ -308,6 +309,19 @@ from the last point back to the first.
 - With "Sync loss recovery window" at 0, a crank sync loss while driving counts
   as a new start, and the after-start fuel begins again: on a cold engine up to
   three times the normal fuel. Use for example 500 ms.
+- The two wideband checks find a sensor that sticks at a believable AFR. Each
+  one is off at 0, and both need the closed-loop trim and the wideband input.
+  While a check has tripped, the trim is neutral and P0130 is set, if that code
+  is on.
+  - **Stuck:** the trim moved by the set travel, for at least 3 s, and the AFR
+    did not change. Start with 12 % and 0.3 AFR; both trim limits must allow that
+    travel. It ends when the reading moves again.
+  - **Overrun:** the fuel is cut and the reading does not go lean in the set
+    time. Start with 18.0 AFR and 2.0 s for a 10-20 AFR sensor. It ends at a
+    later overrun that does go lean, or at key off. Leave it at 0 if another
+    system can still give fuel during the cut, such as some LPG systems.
+  - A stuck reading that is close to the target AFR moves the trim very little.
+    Only the overrun check can find it.
 - The oxygen sensor codes for missing switches now count only while the target
   AFR equals the stoichiometric AFR, with every tune.
 

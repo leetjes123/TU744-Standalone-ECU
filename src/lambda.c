@@ -31,6 +31,76 @@ static void oxygen_check(u32 now, const u8 *c) {
     if (s->oxygen_ready)
         s->oxygen_known = 1;
 }
+/* A wideband may rightly rest at one value, so silence proves nothing. It is
+   stuck when the trim keeps pushing the same way and the reading does not
+   answer, or when it does not go lean while the overrun cut pumps air. Each
+   verdict is cleared by keeping only the other one. */
+static void wideband_check(u32 now, const u8 *c) {
+    Controls *s = &ecu.control;
+    u16 afr = ecu.sensors.afr10;
+    s32 error, travel;
+    u8 usable;
+    if (!c[0x600] || !s->key_on)
+        s->wideband_stale = 0;
+    if (!c[0x600]) {
+        s->wideband_seeded = 0;
+        s->wideband_cut_at = now;
+        return;
+    }
+    usable = (u8)(s->mode == ENGINE_RUNNING && ecu.sensors.oxygen.quality == QUALITY_VALID &&
+                  ecu.sensors.wideband_ready);
+    if (!c[CAL_WB_CUT_AFR])
+        s->wideband_stale &= WB_STALE_TRIM;
+    if (!c[CAL_WB_CUT_AFR] || !s->dfco || s->mode != ENGINE_RUNNING)
+        s->wideband_cut_at = now;
+    else if (afr >= c[CAL_WB_CUT_AFR]) {
+        /* Also at the end stop, which counts as out of range. */
+        s->wideband_stale &= WB_STALE_TRIM;
+        s->oxygen_known = 1;
+    } else if (!usable)
+        s->wideband_cut_at = now;
+    else if (now - s->wideband_cut_at >= (u32)c[CAL_WB_CUT_TIME] * 100UL)
+        s->wideband_stale |= WB_STALE_CUT;
+    if (!c[CAL_WB_TRAVEL] || !(c[0x5D4] & CFG_STFT))
+        s->wideband_stale &= WB_STALE_CUT;
+    if (!c[CAL_WB_TRAVEL] || !(c[0x5D4] & CFG_STFT) || !usable)
+        s->wideband_seeded = 0;
+    else {
+        if (s->wideband_seeded) {
+            if (afr < s->wideband_low)
+                s->wideband_low = afr;
+            if (afr > s->wideband_high)
+                s->wideband_high = afr;
+            if (s->wideband_high - s->wideband_low > c[CAL_WB_SPAN]) {
+                s->wideband_stale &= WB_STALE_CUT; /* it moves */
+                s->oxygen_known = 1;
+                s->wideband_seeded = 0;
+            } else if (!(s->wideband_stale & WB_STALE_TRIM)) {
+                /* On target the trim rests, and slow drift that a working loop
+                   follows would add up: count one correction at a time. */
+                error = (s32)afr - s->target_afr;
+                travel = s->trim_q16 - s->wideband_trim;
+                if (error < 0) error = -error;
+                if (travel < 0) travel = -travel;
+                if (error <= c[0x8C1])
+                    s->wideband_seeded = 0;
+                else if (travel * 25L >= (s32)c[CAL_WB_TRAVEL] * 16384L &&
+                         now - s->wideband_since >= WB_ANSWER_MS) {
+                    s->wideband_stale |= WB_STALE_TRIM;
+                    s->wideband_seeded = 0;
+                }
+            }
+        }
+        if (!s->wideband_seeded) {
+            s->wideband_seeded = 1;
+            s->wideband_low = s->wideband_high = afr;
+            s->wideband_trim = s->trim_q16;
+            s->wideband_since = now;
+        }
+    }
+    if (s->wideband_stale)
+        s->oxygen_ready = 0;
+}
 /* Trim change of the ROM's narrowband loop (0x45B82): one jump at an accepted
    switch, then a slow ramp the same way. Further switches are ignored until
    the lockout ends; the ramp goes on. */
@@ -65,6 +135,7 @@ void lambda_update(u32 now, const u8 *c, const EnginePlan *p) {
     u32 elapsed;
     u8 eligible, ramp, rich;
     oxygen_check(now, c);
+    wideband_check(now, c);
     s->trim_allowed = 0;
     if (!(c[0x5D4] & CFG_STFT)) {
         /* Explicit disable clears the integrator as well as its application.
@@ -82,6 +153,8 @@ void lambda_update(u32 now, const u8 *c, const EnginePlan *p) {
         s->lambda_type = c[0x600];
         s->last_trim = now;
     }
+    if (s->trim_q16 < low || s->trim_q16 > high)
+        s->wideband_seeded = 0; /* new limits: this step is not trim travel */
     s->trim_q16 = clamp32(s->trim_q16, low, high); /* clamp even during deadband/inhibit */
     ramp = (u8)(!c[0x600] && (c[CAL_TU5] & CTL_STFT_RAMP));
     /* After-start by revolutions decays exponentially, as on the ROM, and like
@@ -108,8 +181,8 @@ void lambda_update(u32 now, const u8 *c, const EnginePlan *p) {
     /* Everything but the sensor: the condition of its activity fault, which
        has to keep counting while a silent sensor stops the trim. */
     s->trim_allowed = eligible;
-    eligible = (u8)(eligible && in->oxygen.quality == QUALITY_VALID &&
-                    (c[0x600] ? in->wideband_ready && in->afr10 > 0 : s->oxygen_ready));
+    eligible = (u8)(eligible && in->oxygen.quality == QUALITY_VALID && s->oxygen_ready &&
+                    (!c[0x600] || (in->wideband_ready && in->afr10 > 0)));
     if (!eligible) {
         /* Neutral application on every disable. History is reset for invalid
            feedback/start; short AE interruptions hold the bounded controller. */
