@@ -73,7 +73,7 @@ static void test_math_cal(void) {
             (i >= 0x600 && i < 0x603) || (i >= 0x605 && i < 0x607) ||
             (i >= 0x7A1 && i < 0x7AF) || (i >= 0x7B0 && i < 0x7B4) ||
             (i >= 0x900 && (i < CAL_DFCO_EXIT_RPM || i >= CAL_DFCO_EXIT_RPM + 2U) &&
-             (i < CAL_SYNC_RECOVERY_MS || i >= CAL_CRANK_DWELL_US + 2U)));
+             (i < CAL_SYNC_RECOVERY_MS || i >= CAL_IDLE_TARGET_TAU + 1U)));
         setup(); CHECK(cal_begin()); ecu.cal.bytes[1][i] ^= 1;
         if (!cal_validate(ecu.cal.bytes[1], &error)) continue;
         CHECK(cal_commit(0) == !protected_byte);
@@ -122,10 +122,11 @@ static void test_rotation_stall_losses(void) {
     setup();
     rotation_edge(0);
     rotation_edge(1250); rotation_edge(2500);
-    rotation_edge(2500 + 3750); /* first gap: acquiring */
-    CHECK(ecu.rotation.state == ROT_ACQUIRING);
-    rotation_edge(6250 + 1250); rotation_edge(7500 + 2500);
-    CHECK(ecu.rotation.state == ROT_UNSYNCED && !ecu.rotation.losses);
+    rotation_edge(2500 + 3750); /* the long interval alone proves nothing */
+    CHECK(ecu.rotation.state == ROT_UNSYNCED);
+    rotation_edge(6250 + 1250); /* short/long/short: sync, as ROM 68976 */
+    CHECK(ecu.rotation.state == ROT_VALID && !ecu.rotation.losses && ecu.rotation.tooth == 1);
+    CHECK(ecu.rotation.gap_stamp == 6250 && ecu.rotation.rpm == 1000);
     setup();
     stamp = synchronize(0);
     ecu.control.mode = ENGINE_CRANKING;
@@ -146,11 +147,141 @@ static u32 synchronize(u32 stamp) {
     CHECK(ecu.rotation.state == ROT_VALID);
     return stamp;
 }
+/* Cranking with compression ripple and one firing cylinder (log of 9 Nov:
+   340 -> 786 rpm inside one 0.2 s sample). Speed per 6 degree pitch: 240 rpm
+   at each TDC (pitches 19 and 49 after the gap), 360 rpm between them; the
+   cylinder at pitch 49 of turn 3 fires and from 30 degrees later the speed
+   climbs to 2.6 times that over 48 degrees, across the gap, then sags back
+   over a turn and a half. */
+static u16 crank_pitch_rpm(u16 pitch) {
+    u16 in_stroke = (u16)((pitch + 11U) % 30U), fired = 3U * 60U + 54U, since;
+    u32 rpm = 240U + 8U * (in_stroke < 15U ? in_stroke : 30U - in_stroke);
+    if (pitch > fired) {
+        since = (u16)(pitch - fired);
+        if (since <= 8U) rpm += rpm * 20U * since / 100U;
+        else if (since < 100U) rpm += rpm * 160U * (100U - since) / 9200U;
+    }
+    return (u16)rpm;
+}
+/* Edge times of `turns` turns of the 60-2 wheel; returns the smallest
+   gap / previous-tooth ratio in percent. */
+static u16 crank_stream(u32 *stamps, u16 turns, u32 stamp) {
+    u16 turn, tooth, n = 0, ratio, lowest = 0xFFFFU;
+    u32 dt, before = 0;
+    for (turn = 0; turn < turns; turn++)
+        for (tooth = 0; tooth < 58U; tooth++) {
+            dt = 1250000UL / crank_pitch_rpm((u16)(turn * 60U + tooth));
+            if (tooth == 0 && turn) { /* the interval closing on tooth 0 spans the gap */
+                dt += 1250000UL / crank_pitch_rpm((u16)(turn * 60U - 1U));
+                dt += 1250000UL / crank_pitch_rpm((u16)(turn * 60U - 2U));
+                ratio = (u16)(dt * 100UL / before);
+                if (ratio < lowest) lowest = ratio;
+            }
+            before = dt;
+            stamps[n++] = stamp += dt;
+        }
+    return lowest;
+}
+static void test_rotation_cranking_kick(void) {
+    static u32 stamps[8 * 58];
+    Rotation edge;
+    u16 caps[7], i, n = 8 * 58;
+    u32 fastest;
+    s8 shift;
+    u8 k;
+    /* The fired turn's gap is under the 2.5 tooth periods a running engine needs. */
+    CHECK(crank_stream(stamps, 8, 1000) < 250U);
+    setup();
+    ecu.control.mode = ENGINE_CRANKING;
+    for (i = 0; i < n; i++) {
+        rotation_edge(stamps[i]);
+        if (i >= 2U * 58U) /* synchronized from the second gap on, and it stays */
+            CHECK(ecu.rotation.state == ROT_VALID && ecu.rotation.tooth == i % 58U);
+    }
+    CHECK(!ecu.rotation.losses && ecu.rotation.cycle == 7);
+    edge = ecu.rotation;
+    /* The same edges in capture blocks decode to the same state. */
+    setup();
+    ecu.control.mode = ENGINE_CRANKING;
+    for (i = 0; i < n; i += 7U) {
+        for (k = 0; k < 7U && i + k < n; k++)
+            caps[k] = (u16)stamps[i + k];
+        rotation_block(caps, k, stamps[i + k - 1U], 1, ROT_NO_BOUNDARY, &fastest, &shift);
+    }
+    CHECK(!memcmp(&edge, &ecu.rotation, sizeof(Rotation)));
+    /* Unchanged for a running engine: that gap interval is irregular. */
+    setup();
+    ecu.control.mode = ENGINE_RUNNING;
+    for (i = 0; i < n && !ecu.rotation.losses; i++)
+        rotation_edge(stamps[i]);
+    CHECK(i == 4U * 58U + 1U && ecu.rotation.state == ROT_UNSYNCED);
+    CHECK(ecu.rotation.loss_reason == ROT_LOSS_IRREGULAR && ecu.rotation.loss_tooth == 57);
+}
+/* While cranking the gap is found by tooth count: 1.5..9 tooth periods at
+   tooth 57. A tooth count that disagrees with the gap still loses sync, and
+   so does a crank that stops. */
+static void test_rotation_cranking_gap(void) {
+    u32 stamp;
+    u16 tooth;
+    setup();
+    stamp = synchronize(0);
+    ecu.control.mode = ENGINE_CRANKING;
+    for (tooth = 0; tooth < 57; tooth++)
+        rotation_edge(stamp += 1250);
+    rotation_edge(stamp += 2000); /* 1.6 tooth periods: speeding up */
+    CHECK(ecu.rotation.state == ROT_VALID && ecu.rotation.tooth == 0 && !ecu.rotation.losses);
+    CHECK(ecu.rotation.gap_stamp == stamp && ecu.rotation.normal == 666);
+    rotation_edge(stamp += 500); /* judged against the speed across the gap */
+    CHECK(ecu.rotation.state == ROT_VALID && ecu.rotation.tooth == 1);
+    for (tooth = 1; tooth < 57; tooth++)
+        rotation_edge(stamp += 500);
+    rotation_edge(stamp += 4000); /* 8 tooth periods: slowing into compression */
+    CHECK(ecu.rotation.state == ROT_VALID && ecu.rotation.tooth == 0 && !ecu.rotation.losses);
+    setup();
+    stamp = synchronize(0);
+    ecu.control.mode = ENGINE_CRANKING;
+    for (tooth = 0; tooth < 57; tooth++)
+        rotation_edge(stamp += 1250);
+    rotation_edge(stamp += 1800); /* under 1.5: a tooth where the gap belongs */
+    CHECK(ecu.rotation.state == ROT_UNSYNCED && ecu.rotation.losses == 1);
+    CHECK(ecu.rotation.loss_reason == ROT_LOSS_GAP_MISSING && ecu.rotation.loss_tooth == 57);
+    setup();
+    stamp = synchronize(0);
+    ecu.control.mode = ENGINE_CRANKING;
+    for (tooth = 0; tooth < 56; tooth++)
+        rotation_edge(stamp += 1250);
+    rotation_edge(stamp += 3750); /* gap one tooth early: count mismatch */
+    CHECK(ecu.rotation.state == ROT_ACQUIRING && ecu.rotation.losses == 1);
+    CHECK(ecu.rotation.loss_reason == ROT_LOSS_GAP_EARLY && ecu.rotation.loss_tooth == 56);
+    setup();
+    stamp = synchronize(0);
+    ecu.control.mode = ENGINE_CRANKING;
+    for (tooth = 0; tooth < 57; tooth++)
+        rotation_edge(stamp += 1250);
+    rotation_edge(stamp += 12000); /* over 9 tooth periods: stopping, not counted */
+    CHECK(ecu.rotation.state == ROT_UNSYNCED && !ecu.rotation.losses);
+    setup();
+    stamp = synchronize(0);
+    ecu.control.mode = ENGINE_CRANKING;
+    for (tooth = 0; tooth < 57; tooth++)
+        rotation_edge(stamp += 1250);
+    rotation_edge(stamp += 250001UL); /* 200 ms timeout */
+    CHECK(ecu.rotation.state == ROT_UNSYNCED && !ecu.rotation.rpm && (ecu.authority.inhibits & INH_SYNC));
+    /* Running: the same 1.6 period interval at tooth 57 is still a loss. */
+    setup();
+    stamp = synchronize(0);
+    ecu.control.mode = ENGINE_RUNNING;
+    for (tooth = 0; tooth < 57; tooth++)
+        rotation_edge(stamp += 1250);
+    rotation_edge(stamp += 2000);
+    CHECK(ecu.rotation.state == ROT_UNSYNCED && ecu.rotation.losses == 1);
+}
 /* Each counted loss records its cause and tooth, so a log separates
    electrical noise from a damaged trigger wheel. */
 static void test_rotation_loss_reason(void) {
     u16 tooth, caps[3];
     u32 stamp, fastest;
+    s8 shift;
     setup();
     stamp = synchronize(0);
     for (tooth = 0; tooth < 20; tooth++)
@@ -171,9 +302,78 @@ static void test_rotation_loss_reason(void) {
     caps[0] = (u16)(stamp + 1250);
     caps[1] = (u16)(stamp + 1290);
     caps[2] = (u16)(stamp + 2500);
-    rotation_block(caps, 3, stamp + 2500, 1, &fastest);
+    rotation_block(caps, 3, stamp + 2500, 1, ROT_NO_BOUNDARY, &fastest, &shift);
     CHECK(ecu.rotation.state == ROT_UNSYNCED && ecu.rotation.losses == 1);
     CHECK(ecu.rotation.loss_reason == ROT_LOSS_NOISE && ecu.rotation.loss_tooth == 11);
+}
+/* Fill one aligned block of regular teeth. The word at `gap` closes a gap
+   interval and the word at `odd` closes an interval of `odd_ticks`. */
+static u32 aligned_words(u16 *caps, u8 n, u32 stamp, s16 gap, s16 odd, u16 odd_ticks) {
+    u8 i;
+    for (i = 0; i < n; i++) {
+        stamp += (s16)i == gap ? 3750U : ((s16)i == odd ? odd_ticks : 1250U);
+        caps[i] = (u16)stamp;
+    }
+    return stamp;
+}
+/* Aligned half-turn blocks follow sub_68678: teeth are not judged, the last
+   three intervals of the block ending on tooth 1 decide everything. */
+static void test_boundary_block(void) {
+    u16 caps[31];
+    u32 stamp, fastest, first, edge;
+    s8 shift;
+    /* Regular half turn: labelled from the plan, no correction. */
+    setup();
+    stamp = synchronize(0);
+    stamp = aligned_words(caps, 30, stamp, -1, -1, 0);
+    CHECK(rotation_block(caps, 30, stamp, 1, 31, &fastest, &shift) == 1);
+    CHECK(ecu.rotation.state == ROT_VALID && ecu.rotation.tooth == 31 && !shift);
+    CHECK(ecu.rotation.last == stamp && ecu.rotation.normal == 1250 && fastest == 1250);
+    /* A doubled interval (lost capture) or a short one (spike) is not a loss,
+       and the carried tooth period ignores it. */
+    stamp = aligned_words(caps, 30, stamp, -1, 28, 2500);
+    CHECK(rotation_block(caps, 30, stamp, 1, 31, &fastest, &shift) == 1);
+    CHECK(ecu.rotation.state == ROT_VALID && !ecu.rotation.losses && ecu.rotation.normal == 1250);
+    stamp = aligned_words(caps, 30, stamp, -1, 28, 200);
+    CHECK(rotation_block(caps, 30, stamp, 1, 31, &fastest, &shift) == 1);
+    CHECK(ecu.rotation.state == ROT_VALID && !ecu.rotation.losses && ecu.rotation.normal == 1250);
+    CHECK(fastest == 200);
+    /* The gap where the plan expects it. */
+    setup();
+    first = synchronize(0);
+    stamp = aligned_words(caps, 28, first, 26, -1, 0);
+    CHECK(rotation_block(caps, 28, stamp, 1, 1, &fastest, &shift) == 1);
+    edge = stamp - 1250UL;
+    CHECK(ecu.rotation.state == ROT_VALID && ecu.rotation.tooth == 1 && !shift);
+    CHECK(ecu.rotation.gap_stamp == edge && ecu.rotation.revolution == edge - first);
+    CHECK(ecu.rotation.normal == 1250);
+    /* One interval late: keep sync, the next block takes one more word. */
+    setup();
+    stamp = aligned_words(caps, 28, synchronize(0), 27, -1, 0);
+    CHECK(rotation_block(caps, 28, stamp, 1, 1, &fastest, &shift) == 1);
+    CHECK(ecu.rotation.state == ROT_VALID && shift == 1 && ecu.rotation.gap_stamp == stamp);
+    CHECK(ecu.rotation.normal == 1250 && !ecu.rotation.losses);
+    /* One interval early: keep sync, the next block takes one less. */
+    setup();
+    stamp = aligned_words(caps, 28, synchronize(0), 25, -1, 0);
+    CHECK(rotation_block(caps, 28, stamp, 1, 1, &fastest, &shift) == 1);
+    CHECK(ecu.rotation.state == ROT_VALID && shift == -1 && ecu.rotation.gap_stamp == stamp - 2500UL);
+    CHECK(ecu.rotation.normal == 1250 && !ecu.rotation.losses);
+    /* No gap in the three intervals: the only way to lose sync here. */
+    setup();
+    stamp = aligned_words(caps, 28, synchronize(0), 10, -1, 0);
+    CHECK(rotation_block(caps, 28, stamp, 1, 1, &fastest, &shift) == 0);
+    CHECK(ecu.rotation.state == ROT_UNSYNCED && !shift && ecu.rotation.losses == 1);
+    CHECK(ecu.rotation.loss_reason == ROT_LOSS_GAP_MISSING && (ecu.authority.inhibits & INH_SYNC));
+    /* Without asserted angle a block goes through the per-edge search. */
+    setup();
+    stamp = aligned_words(caps, 28, 1000, 26, -1, 0);
+    rotation_block(caps, 28, stamp, 1, 1, &fastest, &shift);
+    CHECK(ecu.rotation.state == ROT_VALID && ecu.rotation.tooth == 1 && !shift && !ecu.rotation.losses);
+    setup();
+    stamp = aligned_words(caps, 28, 1000, -1, -1, 0);
+    rotation_block(caps, 28, stamp, 1, 1, &fastest, &shift);
+    CHECK(ecu.rotation.state == ROT_UNSYNCED && !shift && !ecu.rotation.losses);
 }
 /* rotation_block must equal the original XP1 decode: every edge through
    rotation_edge in order, a rejected edge revoking synchronization, and the
@@ -208,6 +408,7 @@ static void block_reference(const u32 *stamps, u8 n, u32 *fastest, u8 *accepted)
 }
 static u16 block_run(u32 seed, u8 candidate, BlockState *out, u16 max_out) {
     u32 stamp = 1000, r = seed, stamps[30];
+    s8 shift;
     u16 caps[30], normal = 1250, slot = 0, blocks = 0, edges = 0;
     u8 n, i;
     setup();
@@ -239,7 +440,8 @@ static u16 block_run(u32 seed, u8 candidate, BlockState *out, u16 max_out) {
         for (i = (u8)(n - 1U); i; i--)
             stamps[i - 1U] = stamps[i] - (u16)(caps[i] - caps[i - 1U]);
         if (candidate)
-            out[blocks].accepted = rotation_block(caps, n, stamp, diagnostic_edge_eligible(), &out[blocks].fastest);
+            out[blocks].accepted = rotation_block(caps, n, stamp, diagnostic_edge_eligible(), ROT_NO_BOUNDARY,
+                                                  &out[blocks].fastest, &shift);
         else
             block_reference(stamps, n, &out[blocks].fastest, &out[blocks].accepted);
         out[blocks].rot = ecu.rotation;
@@ -1058,6 +1260,37 @@ static void test_controls(void) {
         lambda_update(now, c, &p);
     }
     CHECK(ecu.control.applied_trim > 1170 && ecu.control.applied_trim < 1280);
+    /* Overrun fuel cut (DFCO flag): the correction is held and none is
+       applied, during the cut and for STFT_OVERRUN_HOLD_MS after it. A lean
+       reading must not ramp it up. */
+    {
+        s32 held = ecu.control.trim_q16;
+        u32 at = now;
+        ecu.sensors.afr10 = 179;
+        ecu.control.dfco = 1;
+        for (; now < at + 5000UL; now += 100) {
+            lambda_update(now, c, &p);
+            CHECK(!ecu.control.trim_enabled && ecu.control.applied_trim == 1024);
+            CHECK(ecu.control.trim_q16 == held);
+        }
+        ecu.control.dfco = 0;
+        at = now - 100UL; /* last pass with the flag set */
+        for (; now < at + STFT_OVERRUN_HOLD_MS; now += 100) {
+            lambda_update(now, c, &p);
+            CHECK(!ecu.control.trim_enabled && ecu.control.trim_q16 == held);
+        }
+        lambda_update(at + STFT_OVERRUN_HOLD_MS, c, &p);
+        CHECK(ecu.control.trim_enabled && ecu.control.applied_trim == (u16)(held / 64L));
+        lambda_update(at + STFT_OVERRUN_HOLD_MS + 500UL, c, &p);
+        CHECK(ecu.control.trim_q16 > held); /* closed loop again */
+        /* Closed throttle without the flag is not held. */
+        ecu.control.throttle_closed = 1; p.rpm = 2500;
+        lambda_update(at + STFT_OVERRUN_HOLD_MS + 1000UL, c, &p);
+        CHECK(ecu.control.trim_enabled);
+        ecu.control.throttle_closed = 0; p.rpm = 1000;
+        ecu.control.trim_q16 = held; ecu.control.applied_trim = (u16)(held / 64L);
+        now = at + STFT_OVERRUN_HOLD_MS + 1500UL;
+    }
     /* Turning closed loop off must neutralize telemetry immediately, including
        the gap between a calibration commit and the next control pass. */
     c[0x5D4] = (u8)(c[0x5D4] & ~CFG_STFT);
@@ -1752,6 +1985,7 @@ static void test_capture_detail_packet(void) {
 int main(void) {
     test_knock();
     test_idle_dfco();
+    test_overrun_recovery();
     test_idle_step_mode();
     test_sync_recovery();
     test_engine_state_009();
@@ -1763,6 +1997,7 @@ int main(void) {
     test_math_cal();
     test_rotation();
     test_rotation_block();
+    test_boundary_block();
     test_table_math();
     test_authority();
     test_injector_ticket();
@@ -1774,6 +2009,8 @@ int main(void) {
     test_iac_recovery();
     test_rotation_loss_reason();
     test_rotation_stall_losses();
+    test_rotation_cranking_kick();
+    test_rotation_cranking_gap();
     test_fan_preload();
     test_fan_reserve();
     test_controls();

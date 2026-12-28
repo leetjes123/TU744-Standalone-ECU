@@ -50,6 +50,9 @@ typedef char check_u32[(sizeof(u32) == 4) ? 1 : -1];
 /* Zero preserves the 200 RPM restart margin of existing schema-4 tunes. */
 #define CAL_DFCO_EXIT_RPM 0x93EU
 #define DFCO_EXIT_RPM_DEFAULT 200U
+/* STFT stays off this long after the overrun fuel cut ends: the sensor still
+   reads the air of the cut. */
+#define STFT_OVERRUN_HOLD_MS 1000UL
 /* A running engine whose sync returns within this many ms resumes RUNNING
    with its original start time; zero treats every sync loss as a new start. */
 #define CAL_SYNC_RECOVERY_MS 0x96CU
@@ -72,7 +75,18 @@ typedef char check_u32[(sizeof(u32) == 4) ? 1 : -1];
 #define CAL_CRANK_DWELL_US 0x976U
 #define CRANK_DWELL_DEFAULT_US 3500U
 #define CRANK_DWELL_MAX_US 4000U /* literal in cal_validate (wizard generator) */
-#define CRANK_FIRE_LIMIT_TICKS 7500UL /* 6.0 ms: the stretched fire limit */
+#define CRANK_FIRE_LIMIT_TICKS 7500UL /* 6.0 ms: latest fire after a cranking charge start */
+/* Overrun cut ends early when rpm would reach the exit rpm within this time
+   at the measured fall rate; 10 ms units, zero = off. */
+#define CAL_DFCO_PREDICT 0x978U
+/* Fuel multiplier when the overrun cut ends, percent (0 = off, 101..200),
+   decaying to neutral over this many engine cycles (1..64). */
+#define CAL_DFCO_BOOST_PERCENT 0x979U
+#define CAL_DFCO_BOOST_CYCLES 0x97AU
+/* Idle feedback starts its target at engine rpm and decays to the table with
+   this time constant; 10 ms units, zero = table target from the start. */
+#define CAL_IDLE_TARGET_TAU 0x97BU
+#define DFCO_RATE_PERIOD_MS 100UL
 #define IAC_HOME_STEPS_DEFAULT 250U
 #define IAC_HOME_MS_PER_STEP 12U /* 10 ms step cadence plus scheduling margin */
 /* OEM stepper timing (0x40FA6/0x41040): a step call every 5th ~1 ms ADC
@@ -187,6 +201,7 @@ typedef struct {
 } Sensors;
 typedef struct {
     volatile u32 last, normal, revolution, gap_stamp, losses;
+    volatile u32 older; /* acquisition: the interval before `normal` */
     volatile u16 rpm, epoch, cycle;
     volatile u8 state, tooth, seen, have_gap;
     volatile u8 loss_reason, loss_tooth; /* last counted loss: ROT_LOSS_*, tooth at loss */
@@ -269,6 +284,15 @@ typedef struct {
     u16 idle_rpm_ref, latch_activity;
     u32 idle_rpm_at, latch_quiet_at;
     u8 idle_falling;
+    /* Overrun: measured rpm fall rate (rpm/s), early-end latch, and the fuel
+       boost after the cut (mrev = 1/1000 revolution since it started). */
+    u8 dfco_predicted, dfco_boost;
+    u16 dfco_rpm_ref, dfco_fall_rate, dfco_boost_q8;
+    u32 dfco_rate_at, dfco_boost_at, dfco_boost_mrev;
+    u32 trim_overrun_at; /* last control pass with the overrun cut active */
+    u8 trim_overrun;     /* overrun cut active, or within the hold after it */
+    /* Idle feedback target while decaying from entry rpm, rpm Q8; 0 = table. */
+    s32 idle_decay_q8;
 } Controls;
 typedef struct {
     u8 state, phase, previous_active, open_count, fault, response, pending;
@@ -336,13 +360,18 @@ typedef struct {
     volatile u16 capture_overruns;
     /* Counter/capture mismatches recovered by resynchronization. */
     volatile u16 capture_resyncs;
-    /* First capture failure only, published by level 15 with reason last.
+    /* First capture failure only, published by level 14 with reason last.
        Read-only until reset; ordinary timing reports retain their wire format. */
     volatile u16 capture_reason, capture_counter, capture_expected;
     volatile u16 capture_last, capture_latest, capture_irq, capture_pec, capture_dest;
     volatile u16 capture_words[30]; /* the failed block, unused words 0 */
     volatile u8 capture_head, capture_tail, capture_next, capture_count;
     volatile u8 seen;
+    /* Events the OEM crank path absorbs without a sync loss: [0] block ends
+       where T0 and the PEC count differed by one and T0 was re-sampled (the
+       ROM never compares them), [1] gaps found one tooth off, which moved the
+       block boundary (68678, 9BB4/9BAC). Saturate at 65535. */
+    volatile u16 capture_repairs[2];
 } TimingHealth;
 extern TimingHealth timing_health;
 
@@ -419,7 +448,12 @@ void sensors_update(u32 now);
 void adc_publish(u16 result, u32 now) SHARED;
 /* Returns one only for a newly accepted, synchronized tooth. */
 u8 rotation_edge(u32 capture_ticks) SHARED;
-u8 rotation_block(volatile u16 SYSTEM_RAM *cap, u8 count, u32 last_stamp, u8 eligible, u32 *fastest) SHARED;
+/* end: tooth this half-turn block is aligned to end on (1 or 31), or
+   ROT_NO_BOUNDARY for a block without an asserted phase. *shift receives the
+   OEM boundary correction for the block in flight: +1, -1 or 0. */
+#define ROT_NO_BOUNDARY 0xFFU
+u8 rotation_block(volatile u16 SYSTEM_RAM *cap, u8 count, u32 last_stamp, u8 eligible, u8 end,
+                  u32 *fastest, s8 *shift) SHARED;
 void rotation_snapshot(Rotation *out);
 void safety_inhibit(u16 reason, u32 now) SHARED;
 void safety_trip(u16 reason, u8 source, u32 now) SHARED;

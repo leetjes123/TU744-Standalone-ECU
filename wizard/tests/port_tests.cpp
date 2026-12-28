@@ -186,9 +186,17 @@ int main() {
         CHECK(old.readMonitor(m) && m.outputDetailAvailable && !m.v6Available && old.liveV6Unsupported);
         CHECK(old.readMonitor(m) && v6Requests==1 && !old.liveV5Unsupported);
     }
-    // Timing health (command 2F 02) from the firmware, and the lost-edge finder.
+    // Timing health (command 2F 03, falling back to 2F 02) from the firmware, and the lost-edge finder.
     {
         TimingHealth health; CHECK(ecu.timingHealth(health,true) && health.captureReason==0);
+        CHECK(health.hasRepairs && health.repairs[0]==0 && health.repairs[1]==0);
+        int v3Requests=0;
+        EcuProtocol older; older.exchange=[&](const unsigned char* data,int n,unsigned char* out,int cap,int timeout) {
+            if(n==2 && data[0]==0x2F && data[1]==3) { ++v3Requests; out[0]=1; return 1; }   // rejected
+            return actual(data,n,out,cap,timeout);
+        };
+        TimingHealth v2; CHECK(older.timingHealth(v2,false) && v3Requests==1 && !v2.hasRepairs);
+        CHECK(!strcmp(CaptureFailureName(5),"Counted edge without a capture, repaired (sync kept)"));
         TimingHealth h; h.captureReason=2; h.count=30;
         for(int i=0,t=0;i<30;++i,++t) { if(i==12) ++t; h.words[i]=uint16_t(1000*t); }
         uint16_t normal=0; auto lost=LostCaptureEdges(h,&normal);

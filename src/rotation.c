@@ -5,10 +5,39 @@ void rotation_snapshot(Rotation *out) {
     *out = ecu.rotation;
     hal_unlock(lock);
 }
+/* Tooth interval above which the ROM does not trust a gap: 4 x 0xC4B4 / 100
+   (0x162EE) in its ticks >> 4, about 39 rpm. */
+#define ACQUIRE_SLOWEST_TICKS 32224UL
+/* No angle asserted: the ROM's per-edge search (688BC..68976). The interval
+   before this one is the gap when it is over twice both its neighbours. Sync
+   is declared at once, on this edge, the second after the gap. */
+static u8 acquisition_edge(u32 stamp, u32 dt) {
+    u32 gap = ecu.rotation.normal, before = ecu.rotation.older;
+    ecu.rotation.older = gap;
+    ecu.rotation.normal = dt;
+    if (before && before < ACQUIRE_SLOWEST_TICKS && dt < (gap >> 1) && before < (gap >> 1)) {
+        ecu.rotation.older = 0;
+        ecu.rotation.state = ROT_VALID;
+        ecu.rotation.tooth = 1;
+        ecu.rotation.have_gap = 1;
+        ecu.rotation.gap_stamp = stamp - dt;
+        ecu.rotation.cycle++;
+        ecu.rotation.epoch++;
+        /* As F8AE (669F0): speed from the tooth until a turn has been timed. */
+        ecu.rotation.rpm = (u16)(1250000UL / dt);
+        safety_inhibit(INH_SYNC, ecu.milliseconds);
+        diagnostic_rotation_edge(stamp - dt, ecu.rotation.epoch, 0, 1, 1);
+        return 1;
+    }
+    if (ecu.rotation.tooth < 255)
+        ecu.rotation.tooth++;
+    diagnostic_rotation_edge(stamp, ecu.rotation.epoch, ecu.rotation.tooth, 0, 0);
+    return 0;
+}
 u8 rotation_edge(u32 stamp) SHARED {
     u32 dt, normal;
     u16 short_dt, short_normal, scaled_dt, upper;
-    u8 gap, irregular;
+    u8 gap, irregular, cranking_gap;
     if (!ecu.rotation.seen) {
         ecu.rotation.seen = 1;
         ecu.rotation.last = stamp;
@@ -16,9 +45,21 @@ u8 rotation_edge(u32 stamp) SHARED {
     }
     dt = stamp - ecu.rotation.last;
     normal = ecu.rotation.normal;
-    if (dt < 100UL || dt < normal / 2UL)
+    if (dt < 100UL || (ecu.rotation.state == ROT_VALID && dt < normal / 2UL))
         return 0;
     ecu.rotation.last = stamp;
+    if (dt > 250000UL) { /* 200 ms accepted-edge timeout, 60-2 only */
+        ecu.rotation.state = ROT_UNSYNCED;
+        ecu.rotation.normal = ecu.rotation.older = 0;
+        ecu.rotation.have_gap = 0;
+        ecu.rotation.rpm = 0;
+        ecu.rotation.epoch++;
+        safety_inhibit(INH_SYNC, ecu.milliseconds);
+        diagnostic_rotation_edge(stamp, ecu.rotation.epoch, ecu.rotation.tooth, 0, 0);
+        return 0;
+    }
+    if (ecu.rotation.state != ROT_VALID)
+        return acquisition_edge(stamp, dt);
     /* All scaled products fit in a C166 word in this domain. Keep the
        original widened comparisons for slow rotation and large intervals. */
     if (dt <= 7281UL && normal <= 7281UL) {
@@ -36,15 +77,18 @@ u8 rotation_edge(u32 stamp) SHARED {
         gap = (u8)(normal && dt * 2UL > normal * 5UL && dt * 2UL < normal * 9UL);
         irregular = (u8)(normal && (dt * 5UL < normal * 3UL || dt * 5UL > normal * 9UL));
     }
-    if (dt > 250000UL) { /* 200 ms accepted-edge timeout, 60-2 only */
-        ecu.rotation.state = ROT_UNSYNCED;
-        ecu.rotation.normal = 0;
-        ecu.rotation.have_gap = 0;
-        ecu.rotation.rpm = 0;
-        ecu.rotation.epoch++;
-        safety_inhibit(INH_SYNC, ecu.milliseconds);
-        diagnostic_rotation_edge(stamp, ecu.rotation.epoch, ecu.rotation.tooth, 0, 0);
-        return 0;
+    /* Not RUNNING (cranking, first firing): the crank speed changes across the
+       18 degree gap, so its interval leaves 2.5..4.5 of the tooth before it
+       (a firing kick gave 1.9). The tooth count already says where the gap
+       is: at tooth 57 an interval of 1.5..9 teeth is the gap. Every other
+       tooth, and a tooth count that disagrees with the gap, is judged as
+       before. Once per turn, so the wide arithmetic costs nothing. */
+    cranking_gap = 0;
+    if (ecu.control.mode != ENGINE_RUNNING && ecu.rotation.tooth == 57U && normal &&
+        (dt << 1) > (normal << 1) + normal && dt < (normal << 3) + normal) {
+        gap = 1;
+        irregular = 0;
+        cranking_gap = 1;
     }
     if (gap) {
         ecu.rotation.cycle++;
@@ -52,6 +96,10 @@ u8 rotation_edge(u32 stamp) SHARED {
             ecu.rotation.revolution = stamp - ecu.rotation.gap_stamp;
             ecu.rotation.rpm = (u16)(75000000UL / ecu.rotation.revolution);
             ecu.rotation.state = ROT_VALID;
+            /* The tooth after the gap is compared with the speed across the
+               gap, not with the tooth 18 degrees earlier. */
+            if (cranking_gap)
+                ecu.rotation.normal = dt / 3UL;
         } else {
             if (ecu.rotation.state == ROT_VALID) {
                 ecu.rotation.losses++;
@@ -60,6 +108,7 @@ u8 rotation_edge(u32 stamp) SHARED {
             }
             ecu.rotation.epoch++;
             ecu.rotation.state = ROT_ACQUIRING;
+            ecu.rotation.older = 0;
             ecu.rotation.rpm = 0;
             safety_inhibit(INH_SYNC, ecu.milliseconds);
         }
@@ -143,6 +192,83 @@ static u32 capture_span(volatile u16 SYSTEM_RAM *cap, u8 count) {
     }
     return ((u32)high << 16) | low;
 }
+static u16 median3(u16 a, u16 b, u16 c) {
+    u16 swap;
+    if (a > b) { swap = a; a = b; b = swap; }
+    return c < a ? a : (c > b ? b : c);
+}
+/* Aligned half-turn block with angle asserted: the ROM's check (sub_68678).
+   Individual teeth are not judged. Only a block ending on tooth 1, whose last
+   three intervals should be short/gap/short, can drop sync. A gap found one
+   interval early or late keeps sync and moves the next block boundary. */
+static u8 boundary_block(volatile u16 SYSTEM_RAM *cap, u8 count, u32 last_stamp, u8 eligible,
+                         u8 end, u32 *fastest, s8 *shift) {
+    u16 previous = (u16)ecu.rotation.last, dt, best = 0xFFFFU, a, b, c, regular;
+    u32 edge, revolution;
+    u8 i, gap;
+    for (i = 0; i < count; i++) {
+        dt = (u16)(cap[i] - previous);
+        previous = cap[i];
+        if (dt >= 100U && dt < best)
+            best = dt;
+    }
+    *fastest = best == 0xFFFFU ? 0xFFFFFFFFUL : best;
+    if (!eligible)
+        diagnostic_rotation_ineligible();
+    if (end == 1U) {
+        a = (u16)(cap[count - 3U] - cap[count - 4U]);
+        b = (u16)(cap[count - 2U] - cap[count - 3U]);
+        c = (u16)(cap[count - 1U] - cap[count - 2U]);
+        if (c < (u16)(b >> 1) && a < (u16)(b >> 1)) {
+            gap = (u8)(count - 2U);
+            regular = c;
+        } else if (b <= (u16)(c >> 1)) { /* gap is the last interval (9BB4) */
+            gap = (u8)(count - 1U);
+            regular = b;
+            *shift = 1;
+        } else if (b < (u16)(a >> 1)) {  /* gap is the first interval (9BAC) */
+            gap = (u8)(count - 3U);
+            regular = c;
+            *shift = -1;
+        } else {                         /* no gap here (B038) */
+            ecu.rotation.losses++;
+            ecu.rotation.loss_reason = ROT_LOSS_GAP_MISSING;
+            ecu.rotation.loss_tooth = ecu.rotation.tooth;
+            ecu.rotation.state = ROT_UNSYNCED;
+            ecu.rotation.have_gap = 0;
+            ecu.rotation.rpm = 0;
+            ecu.rotation.older = 0;
+            ecu.rotation.epoch++;
+            ecu.rotation.last = last_stamp;
+            safety_inhibit(INH_SYNC, ecu.milliseconds);
+            diagnostic_rotation_edge(last_stamp, ecu.rotation.epoch, end, 0, 0);
+            return 0;
+        }
+        edge = last_stamp - (u16)(cap[count - 1U] - cap[gap]);
+        ecu.rotation.cycle++;
+        revolution = edge - ecu.rotation.gap_stamp;
+        if (ecu.rotation.have_gap && revolution) {
+            ecu.rotation.revolution = revolution;
+            ecu.rotation.rpm = (u16)(75000000UL / revolution);
+        }
+        ecu.rotation.gap_stamp = edge;
+        ecu.rotation.have_gap = 1;
+        diagnostic_rotation_edge(edge, ecu.rotation.epoch, 0, 1, 1);
+    } else if (count >= 2U) {
+        edge = last_stamp - (u16)(cap[count - 1U] - cap[count - 2U]);
+        diagnostic_rotation_edge(edge, ecu.rotation.epoch, 30, 0, 1);
+        regular = count >= 4U ? median3((u16)(cap[count - 1U] - cap[count - 2U]),
+                                        (u16)(cap[count - 2U] - cap[count - 3U]),
+                                        (u16)(cap[count - 3U] - cap[count - 4U])) :
+                                (u16)(cap[count - 1U] - cap[count - 2U]);
+    } else {
+        regular = (u16)(cap[0] - (u16)ecu.rotation.last);
+    }
+    ecu.rotation.last = last_stamp;
+    ecu.rotation.tooth = end;
+    ecu.rotation.normal = regular;
+    return 1;
+}
 /* Decode one PEC capture block, as the OEM consumes half-turn blocks rather
    than individual edges. cap[] holds the low T1 words of `count` consecutive
    captures; the last one is `last_stamp`. Runs of regular synchronized teeth
@@ -151,11 +277,16 @@ static u32 capture_span(volatile u16 SYSTEM_RAM *cap, u8 count) {
    rejected edge revokes synchronization. Effects equal decoding each edge in
    order with rotation_edge; misfire-window eligibility is evaluated once for
    the block. *fastest receives the smallest accepted interval >= 100 ticks. */
-u8 rotation_block(volatile u16 SYSTEM_RAM *cap, u8 count, u32 last_stamp, u8 eligible, u32 *fastest) SHARED {
+u8 rotation_block(volatile u16 SYSTEM_RAM *cap, u8 count, u32 last_stamp, u8 eligible, u8 end,
+                  u32 *fastest, s8 *shift) SHARED {
     u32 stamp, interval, best = 0xFFFFFFFFUL, last = 0;
     u16 dt, normal = 0, scaled;
     u8 i, tooth = 0, cached = 0, accepted = 0, valid;
     ToothRun run;
+    *shift = 0;
+    if (end != ROT_NO_BOUNDARY && ecu.rotation.state == ROT_VALID && ecu.rotation.seen &&
+        (end != 1U || count >= 4U))
+        return boundary_block(cap, count, last_stamp, eligible, end, fastest, shift);
     stamp = last_stamp - capture_span(cap, count);
     i = 0;
     for (;;) {

@@ -466,3 +466,168 @@ static void test_live_frame_v6(void) {
     while (ecu.protocol.tx_length) protocol_poll(130);
     knock.fallback = 0;
 }
+
+/* Overrun recovery against the OEM replay of the 7 Nov stall: early fuel
+   return from the fall rate, boost after the cut, decaying idle target. */
+static u16 overrun_fall(u32 *now, u16 rpm, u16 per_10ms, u16 floor_rpm, u8 *recut) {
+    u8 cut_seen = 0, ended = 0;
+    u16 ended_at = 0;
+    while (rpm > floor_rpm) {
+        (void)idle_dfco_pass(*now, rpm);
+        *now += 10UL;
+        if (ecu.control.dfco)
+            cut_seen = 1;
+        if (cut_seen && !ecu.control.dfco && !ended) {
+            ended = 1;
+            ended_at = rpm;
+        }
+        if (ended && ecu.control.dfco)
+            *recut = 1;
+        rpm = (u16)(rpm - per_10ms);
+    }
+    return ended_at;
+}
+static u32 overrun_cut_steady(u16 rpm) {
+    u32 now = 1000UL;
+    u16 i;
+    for (i = 0; i < 40U; i++, now += 10UL)
+        (void)idle_dfco_pass(now, rpm);
+    CHECK(ecu.control.dfco);
+    return now;
+}
+static void test_overrun_recovery(void) {
+    u8 *c, recut = 0;
+    u16 i, error, at, before;
+    u32 now;
+    EnginePlan p;
+    idle_dfco_setup(); c = ecu.cal.bytes[0];
+    c[0x603] = 0;
+    put16(c + 0x5E9, 2500);
+    put16(c + CAL_DFCO_EXIT_RPM, 800); /* fuel back at 950 + 800 */
+    c[CAL_DFCO_PREDICT] = 50;
+    CHECK(cal_validate(c, &error));
+    /* Clutch-in drop: the cut ends about 0.5 s ahead and stays ended. */
+    now = overrun_cut_steady(5000);
+    at = overrun_fall(&now, 5000, 23, 1000, &recut);
+    CHECK(at >= 2600U && at <= 3200U && !recut);
+    /* Lead time off: the plain exit rpm, as before. */
+    c[CAL_DFCO_PREDICT] = 0;
+    idle_dfco_setup(); c = ecu.cal.bytes[0]; c[0x603] = 0;
+    put16(c + 0x5E9, 2500); put16(c + CAL_DFCO_EXIT_RPM, 800);
+    now = overrun_cut_steady(5000);
+    at = overrun_fall(&now, 5000, 23, 1000, &recut);
+    CHECK(at <= 1750U && at > 1700U && !recut);
+    /* A slow in-gear coast keeps the cut almost to the exit rpm. */
+    c[CAL_DFCO_PREDICT] = 50;
+    idle_dfco_setup(); c = ecu.cal.bytes[0]; c[0x603] = 0; c[CAL_DFCO_PREDICT] = 50;
+    put16(c + 0x5E9, 2500); put16(c + CAL_DFCO_EXIT_RPM, 800);
+    now = overrun_cut_steady(5000);
+    at = overrun_fall(&now, 5000, 3, 1000, &recut);
+    CHECK(at >= 1750U && at <= 2000U && !recut);
+    /* One-per-revolution rpm noise at a steady coast does not end the cut. */
+    idle_dfco_setup(); c = ecu.cal.bytes[0]; c[0x603] = 0; c[CAL_DFCO_PREDICT] = 50;
+    put16(c + 0x5E9, 2500); put16(c + CAL_DFCO_EXIT_RPM, 800);
+    now = overrun_cut_steady(3000);
+    for (i = 0; i < 300U; i++, now += 10UL) {
+        (void)idle_dfco_pass(now, (u16)((i / 10U) & 1U ? 2900U : 3100U));
+        CHECK(ecu.control.dfco);
+    }
+    /* The early end holds until the throttle opens, then the cut can return. */
+    for (i = 0; ecu.control.dfco && i < 100U; i++, now += 10UL)
+        (void)idle_dfco_pass(now, (u16)(3000U - i * 40U));
+    CHECK(!ecu.control.dfco && ecu.control.dfco_predicted);
+    for (i = 0; i < 50U; i++, now += 10UL) {
+        (void)idle_dfco_pass(now, 3000);
+        CHECK(!ecu.control.dfco);
+    }
+    ecu.sensors.tps.value = 31;
+    (void)idle_dfco_pass(now, 3000); now += 10UL;
+    CHECK(!ecu.control.dfco_predicted);
+    ecu.sensors.tps.value = 30;
+    for (i = 0; i < 30U; i++, now += 10UL)
+        (void)idle_dfco_pass(now, 3000);
+    CHECK(ecu.control.dfco);
+    /* Boost: starts when the cut ends, decays over engine cycles. */
+    idle_dfco_setup(); c = ecu.cal.bytes[0]; c[0x603] = 0;
+    put16(c + 0x5E9, 2500); put16(c + CAL_DFCO_EXIT_RPM, 800);
+    c[CAL_DFCO_BOOST_PERCENT] = 120; c[CAL_DFCO_BOOST_CYCLES] = 12;
+    memset(c + 0x4C0, 0, 16); /* no after-start: compare pulses over time */
+    CHECK(cal_validate(c, &error));
+    ecu.sensors.map.value = 100; ecu.sensors.map.quality = QUALITY_VALID;
+    ecu.sensors.iat.value = 0; ecu.sensors.iat.quality = QUALITY_VALID;
+    ecu.sensors.battery.value = 12000; ecu.sensors.battery.quality = QUALITY_VALID;
+    now = overrun_cut_steady(3000);
+    memset(&p, 0, sizeof(p)); p.rpm = 3000;
+    fuel_plan(now, &ecu.rotation, c, &p);
+    CHECK(!ecu.control.dfco_boost);
+    before = (u16)(p.requested_us - 850U);
+    ecu.rotation.rpm = 1700;
+    (void)idle_dfco_pass(now, 1700);
+    CHECK(!ecu.control.dfco && ecu.control.dfco_boost);
+    ecu.rotation.rpm = 3000; /* same operating point as the reference pulse */
+    memset(&p, 0, sizeof(p)); p.rpm = 3000;
+    fuel_plan(now, &ecu.rotation, c, &p);
+    CHECK(ecu.control.dfco_boost_q8 == 5120U);
+    at = (u16)(p.requested_us - 850U);
+    CHECK((u32)at * 100UL >= (u32)before * 119UL && (u32)at * 100UL <= (u32)before * 121UL);
+    memset(&p, 0, sizeof(p)); p.rpm = 3000; /* 6 of 12 cycles: 240 ms at 3000 rpm */
+    fuel_plan(now + 240UL, &ecu.rotation, c, &p);
+    CHECK(ecu.control.dfco_boost_q8 >= 1270U && ecu.control.dfco_boost_q8 <= 1290U);
+    memset(&p, 0, sizeof(p)); p.rpm = 3000;
+    fuel_plan(now + 480UL, &ecu.rotation, c, &p);
+    CHECK(!ecu.control.dfco_boost && !ecu.control.dfco_boost_q8);
+    CHECK((u16)(p.requested_us - 850U) == before);
+    /* A new cut cancels a running boost. */
+    (void)idle_dfco_pass(now + 500UL, 3000);
+    CHECK(ecu.control.dfco);
+    (void)idle_dfco_pass(now + 510UL, 1700); CHECK(ecu.control.dfco_boost);
+    (void)idle_dfco_pass(now + 520UL, 3000); CHECK(ecu.control.dfco && !ecu.control.dfco_boost);
+    /* Limits. */
+    c[CAL_DFCO_BOOST_PERCENT] = 100; CHECK(!cal_validate(c, &error) && error == CAL_DFCO_BOOST_PERCENT);
+    c[CAL_DFCO_BOOST_PERCENT] = 201; CHECK(!cal_validate(c, &error) && error == CAL_DFCO_BOOST_PERCENT);
+    c[CAL_DFCO_BOOST_PERCENT] = 200; c[CAL_DFCO_BOOST_CYCLES] = 0;
+    CHECK(!cal_validate(c, &error) && error == CAL_DFCO_BOOST_CYCLES);
+    c[CAL_DFCO_BOOST_CYCLES] = 65; CHECK(!cal_validate(c, &error) && error == CAL_DFCO_BOOST_CYCLES);
+    c[CAL_DFCO_BOOST_CYCLES] = 64; CHECK(cal_validate(c, &error));
+    c[CAL_DFCO_PREDICT] = 201; CHECK(!cal_validate(c, &error) && error == CAL_DFCO_PREDICT);
+    c[CAL_DFCO_PREDICT] = 200; CHECK(cal_validate(c, &error));
+    c[CAL_IDLE_TARGET_TAU] = 201; CHECK(!cal_validate(c, &error) && error == CAL_IDLE_TARGET_TAU);
+    c[CAL_IDLE_TARGET_TAU] = 200; CHECK(cal_validate(c, &error));
+    /* Idle target: no valve kick at entry, then an exponential decay. */
+    idle_dfco_setup(); c = ecu.cal.bytes[0]; c[0x5D4] = 0;
+    put16(c + 0x630, 200); put16(c + 0x632, 1000); c[0x604] = 25;
+    c[CAL_IDLE_TARGET_TAU] = 50;
+    ecu.sensors.tps.value = 31;
+    (void)idle_dfco_pass(1000, 1250);
+    CHECK(ecu.control.idle_mode == IDLE_OFF && !ecu.control.idle_decay_q8);
+    ecu.sensors.tps.value = 30;
+    (void)idle_dfco_pass(1010, 1250);
+    CHECK(ecu.control.idle_mode == IDLE_FEEDBACK);
+    CHECK(ecu.control.idle_decay_q8 == 1250L * 256L);
+    CHECK(ecu.control.idle_position == 30U && !ecu.control.idle_integral && !ecu.control.idle_spark10);
+    now = 1020UL;
+    for (i = 0; i < 49U; i++, now += 10UL)
+        (void)idle_dfco_pass(now, 1250);
+    at = (u16)(ecu.control.idle_decay_q8 >> 8);
+    CHECK(at >= 1050U && at <= 1075U); /* 950 + 300 * e^-1 */
+    CHECK(!ecu.control.idle_settled_valid);
+    /* Falling faster than the target reads as underspeed: air and advance. */
+    before = ecu.control.idle_position;
+    (void)idle_dfco_pass(now, 800); now += 10UL;
+    CHECK(ecu.control.idle_position > before && ecu.control.idle_spark10 > 0);
+    for (i = 0; i < 600U && ecu.control.idle_decay_q8; i++, now += 10UL)
+        (void)idle_dfco_pass(now, 950);
+    CHECK(!ecu.control.idle_decay_q8);
+    /* Entry from below the table keeps the table target and opens at once. */
+    ecu.sensors.tps.value = 31;
+    (void)idle_dfco_pass(now, 700); now += 10UL;
+    ecu.sensors.tps.value = 30;
+    (void)idle_dfco_pass(now, 700);
+    CHECK(ecu.control.idle_mode == IDLE_FEEDBACK && !ecu.control.idle_decay_q8);
+    CHECK(ecu.control.idle_position > 30U);
+    /* Off: the former fixed target and its entry kick. */
+    idle_dfco_setup(); c = ecu.cal.bytes[0]; c[0x5D4] = 0;
+    put16(c + 0x630, 200);
+    (void)idle_dfco_pass(1000, 1250);
+    CHECK(!ecu.control.idle_decay_q8 && ecu.control.idle_position < 30U);
+}

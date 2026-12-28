@@ -53,6 +53,29 @@ static u16 get16(const u8* p) { return (p[0]<<8)|p[1]; }
 #define CAL_IDLE_RETARD_FALLING 0x974U
 #define CAL_DFCO_MIN_CLT 0x975U
 #define CAL_CRANK_DWELL_US 0x976U
+#define CAL_DFCO_PREDICT 0x978U
+#define CAL_DFCO_BOOST_PERCENT 0x979U
+#define CAL_DFCO_BOOST_CYCLES 0x97AU
+#define CAL_IDLE_TARGET_TAU 0x97BU
+#define CAL_TU5 0xAB8U /* CTL_* switches */
+#define CAL_O2_DROP 0xAB9U
+#define CAL_O2_SILENT_LOW 0xABAU
+#define CAL_O2_SILENT_HIGH 0xABBU
+#define CAL_IAC_MIN 0xABCU
+#define CAL_IDLE_CLOSE_RPM 0xABDU
+#define CAL_IDLE_CLOSE_KI 0xABEU
+#define CAL_CRANK_PULSE_MS 0xAC0U
+#define CAL_CLOSED_SPARK_MIN 0xAC1U
+#define CAL_CLOSED_SPARK_FADE 0xAC2U
+#define CAL_CLOSED_SPARK_AXIS 0xAC4U
+#define CAL_CLOSED_SPARK 0xAD4U
+#define CAL_STFT_AXIS 0xAE0U
+#define CAL_STFT_RAMP 0xAF0U
+#define CAL_STFT_JUMP 0xAF8U
+#define CAL_STFT_LOCKOUT 0xB00U
+#define CAL_ASE_EXTRA 0xB10U
+#define CAL_ASE_DECAY 0xB20U
+#define CAL_TU5_END 0xB30U
 #define IAC_HOME_STEPS_DEFAULT 250U
 #define IAC_HOME_MS_PER_STEP 12U /* 10 ms step cadence plus scheduling margin */
 #define CFG_ALPHA_N 0x01U
@@ -187,7 +210,8 @@ std::vector<CalibrationIssue> ValidateCalibration(const CalBuffer& cal) {
             report((u16)(0x300 + i));
     }
     for (i = 0; i < 16; i++) {
-        if (get16(c + 0x490 + 2 * i) > 1000 || c[0x4B0 + i] < 100 ||
+        /* Above 1000 is for CAL_CRANK_PULSE_MS: stock at -20 C is about 2100. */
+        if (get16(c + 0x490 + 2 * i) > 4000 || c[0x4B0 + i] < 100 ||
             get16(c + 0x4D0 + 2 * i) < 500 ||
             get16(c + 0x4D0 + 2 * i) > 2500)
             report(0x490);
@@ -314,6 +338,47 @@ std::vector<CalibrationIssue> ValidateCalibration(const CalBuffer& cal) {
         report(CAL_IDLE_RETARD_FALLING);
     if (c[CAL_DFCO_MIN_CLT] > 150U)
         report(CAL_DFCO_MIN_CLT);
+    if (c[CAL_DFCO_PREDICT] > 200U)
+        report(CAL_DFCO_PREDICT);
+    if (c[CAL_DFCO_BOOST_PERCENT] &&
+        (c[CAL_DFCO_BOOST_PERCENT] < 101U || c[CAL_DFCO_BOOST_PERCENT] > 200U))
+        report(CAL_DFCO_BOOST_PERCENT);
+    if (c[CAL_DFCO_BOOST_CYCLES] > 64U ||
+        (c[CAL_DFCO_BOOST_PERCENT] && !c[CAL_DFCO_BOOST_CYCLES]))
+        report(CAL_DFCO_BOOST_CYCLES);
+    if (c[CAL_IDLE_TARGET_TAU] > 200U)
+        report(CAL_IDLE_TARGET_TAU);
+    if (c[CAL_TU5] & 0xF8U)
+        report(CAL_TU5);
+    if (c[CAL_O2_DROP] && (c[CAL_O2_SILENT_LOW] < 10U || c[CAL_O2_SILENT_LOW] >= c[CAL_O2_SILENT_HIGH] ||
+                           c[CAL_O2_SILENT_HIGH] > 200U))
+        report(CAL_O2_SILENT_LOW);
+    if (c[CAL_IAC_MIN] >= get16(c + CAL_IAC_MAX))
+        report(CAL_IAC_MIN);
+    if (get16(c + CAL_IDLE_CLOSE_KI) > 30000U)
+        report(CAL_IDLE_CLOSE_KI);
+    if (c[CAL_CRANK_PULSE_MS] && (c[CAL_CRANK_PULSE_MS] < 25U || c[CAL_CRANK_PULSE_MS] > 250U))
+        report(CAL_CRANK_PULSE_MS);
+    if (c[CAL_CLOSED_SPARK_MIN] > 140U)
+        report(CAL_CLOSED_SPARK_MIN);
+    for (i = 0; i < 8; i++) {
+        if (c[CAL_CLOSED_SPARK + i] > 140U)
+            report(CAL_CLOSED_SPARK);
+        sa = (s16)get16(c + CAL_CLOSED_SPARK_AXIS + 2 * i);
+        if ((c[CAL_TU5] & CTL_CLOSED_SPARK) &&
+            (sa < -3000 || sa > 12000 ||
+             (i && sa <= (s16)get16(c + CAL_CLOSED_SPARK_AXIS + 2 * i - 2))))
+            report(CAL_CLOSED_SPARK_AXIS);
+        a = get16(c + CAL_STFT_AXIS + 2 * i);
+        if ((c[CAL_TU5] & CTL_STFT_RAMP) &&
+            (a > 12000U || (i && a <= get16(c + CAL_STFT_AXIS + 2 * i - 2))))
+            report(CAL_STFT_AXIS);
+        if ((c[CAL_TU5] & CTL_STFT_RAMP) && !c[CAL_STFT_RAMP + i])
+            report(CAL_STFT_RAMP);
+    }
+    for (i = 0; i < 16; i++)
+        if ((c[CAL_TU5] & CTL_AFTERSTART_REVS) && !c[CAL_ASE_DECAY + i])
+            report(CAL_ASE_DECAY); /* it would never end */
     if (get16(c + CAL_CRANK_DWELL_US) &&
         (get16(c + CAL_CRANK_DWELL_US) < 1000U || get16(c + CAL_CRANK_DWELL_US) > 4000U))
         report(CAL_CRANK_DWELL_US);
@@ -380,7 +445,7 @@ const CalibrationRange STRUCTURAL_RANGES[] = {
     {0x460, 0x480}, {0x550, 0x5B4}, {0x5D4, 0x5D5}, {0x5E4, 0x5E5},
     {0x600, 0x603}, {0x605, 0x607}, {0x7A1, 0x7AF}, {0x7B0, 0x7B4},
     {0x900, CAL_DFCO_EXIT_RPM}, {CAL_DFCO_EXIT_RPM + 2U, CAL_SYNC_RECOVERY_MS},
-    {CAL_CRANK_DWELL_US + 2U, CAL_SIZE}};
+    {CAL_IDLE_TARGET_TAU + 1U, CAL_TU5}, {CAL_TU5_END, CAL_SIZE}};
 const int NUM_STRUCTURAL_RANGES = sizeof(STRUCTURAL_RANGES)/sizeof(CalibrationRange);
 bool IsStructuralOffset(int offset) {
     for (const auto& r : STRUCTURAL_RANGES) if (offset >= r.start && offset < r.end) return true;

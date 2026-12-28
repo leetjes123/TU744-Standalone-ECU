@@ -31,17 +31,14 @@ u32 hal_capture_clock(void) {
     u16 lock = IEN, high, low;
     u32 ticks;
     IEN = 0;
-    high = capture_high;
     low = T1;
-    if (T1IR) {
-        high++;
-        low = T1;
-    }
+    high = CLOCK_HIGH(low);
     ticks = ((u32)high << 16) | low;
     IEN = lock;
     return ticks;
 }
 volatile u16 capture_high;
+volatile u8 t1_wrap_seen;
 static volatile u8 gauge_duty, boost_duty, gauge_phase, adc_phase;
 #define ADC_SCAN_MS 5U
 static volatile u8 echo_pending, echo_byte;
@@ -49,16 +46,16 @@ static volatile u32 echo_deadline;
 static u32 tick_capture;
 static u16 tick_fraction;
 static u8 tick_seeded;
-/* Critical sections raise the CPU level to 14 rather than clearing IEN.
-   Crank capture (PEC channel 6, its block handler) and the T1 overflow that
-   extends its clock run at level 15, so no critical section, however slow
-   the external bus, can hold a capture transfer past the next tooth (a lost
-   capture latches DEADLINE). Code sharing state with level 15 uses the
-   hal_hard_lock mask instead. The returned word holds ILVL and IEN. */
+/* Critical sections raise the CPU level to 13 rather than clearing IEN, as
+   the ROM does (2B1A2). Crank capture (PEC channel 2 and its block handler)
+   runs at level 14, so no critical section, however slow the external bus,
+   can hold a capture transfer past the next tooth. Code sharing state with
+   level 14 uses the hal_hard_lock mask instead. The returned word holds ILVL
+   and IEN. */
 u16 hal_lock(void) SHARED {
     u16 old = PSW & 0xF800U;
-    if (old < 0xE000U)
-        PSW = (PSW & 0x0FFFU) | 0xE000U;
+    if (old < 0xD000U)
+        PSW = (PSW & 0x0FFFU) | 0xD000U;
     return old;
 }
 void hal_unlock(u16 old) SHARED {
@@ -195,7 +192,8 @@ void board_init(void) {
     T1REL = 0; /* T1 already runs from reset (START167.A66): keep its count. */
     T0 = 0; T0REL = 0; T0IC = 0;
     T01CON = 0x414A; /* OEM falling-edge T0 counter + free-running T1. */
-    T1IC = IRQ(15, 3); PECC7 = 0; /* extends the crank clock; same level as capture */
+    t1_wrap_seen = 1;
+    T1IC = IRQ(8, 3); /* ROM 2B3F4 (0x63). See CLOCK_HIGH. */
     T7REL = 0;
     T7 = 0;
     T78CON = 0x0041;
@@ -210,11 +208,11 @@ void board_init(void) {
     T5IC = IRQ(6, 1);
     CC27IC = IRQ(6, 2);
     PIN_TACH = 0;
-    CC15IC = IRQ(15, 2); /* PEC6: above every hal_lock section */
+    CC15IC = IRQ(14, 2); /* ROM 2B17C (0x7A), PEC2: above every hal_lock section */
     /* Deferred crank decode runs below the 1 ms tick (level 10): a 30-tooth
        block took up to ~2.5 ms before the block decoder and must never delay
-       the tick past its 3 ms DEADLINE bound. Crank capture (PEC, 15) and
-       output compares (12/13/14) remain above both. */
+       the tick past its 3 ms DEADLINE bound. Crank capture (PEC, 14) and
+       output compares (12/13) remain above both. */
     XP1IC = IRQ(9, 2);
     board_capture_init();
     CC14IC = IRQ(5, 0);
@@ -223,8 +221,10 @@ void board_init(void) {
     CC29IC = IRQ(12, 2);
     CC28IC = IRQ(12, 1);
     CC23IC = IRQ(12, 0);
-    CC20IC = IRQ(14, 0); PECC0 = 0;
-    CC21IC = IRQ(14, 1); PECC1 = 0;
+    /* Coil watchdogs: below hal_lock (13) so critical sections keep excluding
+       them, as they did at the old lock level. */
+    CC20IC = IRQ(11, 3);
+    CC21IC = IRQ(10, 3);
     CC0IC = IRQ(13, 3);
     CC1IC = IRQ(13, 2); /* coil B fire compare: CC1IO = P2.1 */
     CC6IC = IRQ(13, 1);
@@ -247,7 +247,7 @@ void board_init(void) {
     SSCBR = 0x0080;
     SSCCON = 0xC057;
     /* Hold edges/RX may preempt the noncritical part of the 1 ms T6 tick.
-       Every shared owner mutation still holds hal_lock (ILVL14), including
+       Every shared owner mutation still holds hal_lock (ILVL13), including
        board_ssc_tick, so the owner stays serialized. Engine stages and crank
        remain higher priority. Do not spend the 200 us hold budget on T6. */
     SSCRIC = IRQ(11, 1);
@@ -268,16 +268,9 @@ void board_init(void) {
     __asm {SRVWDT}
 }
 void phase_isr(void) interrupt 0x18 {
-    /* T1 overflow has higher priority. Snapshot all three words coherently. */
     u16 lock = hal_hard_lock();
-    u16 captured = CC8, current = T1, high = capture_high;
+    u16 captured = CC8, high = CLOCK_HIGH(captured);
     u32 stamp;
-    if (T1IR) {
-        high++;
-        current = T1;
-    }
-    if (captured > current)
-        high--;
     hal_hard_unlock(lock);
     stamp = ((u32)high << 16) | captured;
     lock = hal_lock();
@@ -286,17 +279,17 @@ void phase_isr(void) interrupt 0x18 {
     hal_unlock(lock);
 }
 void overflow_isr(void) interrupt 0x21 {
+    u16 lock = hal_hard_lock(); /* ROM 2B3EA: ATOMIC around both words */
     capture_high++;
+    t1_wrap_seen = 1;
+    hal_hard_unlock(lock);
     XP1IR = 1; /* The deferred worker owns rotation mutations and timeout. */
 }
 void tick_isr(void) interrupt 0x26 {
-    u16 lock = hal_hard_lock(), high = capture_high, low = T1, elapsed;
+    u16 lock = hal_hard_lock(), low = T1, high = CLOCK_HIGH(low), elapsed;
     u32 captured, delta;
-    if (T1IR) {
-        high++;
-        low = T1;
-    }
     captured = ((u32)high << 16) | low;
+    if (low >= 0x8000U) t1_wrap_seen = 0; /* ROM 2B3FA */
     /* Mask only the coherent clock snapshot. Holding interrupts off for the
        whole tick (55-165 us) delayed staged charge compares past their tooth
        at ~9,500 rpm (105 us per tooth); refine then skipped the spark. The

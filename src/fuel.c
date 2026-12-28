@@ -1,5 +1,27 @@
 #include "control.h"
 #include "lifecycle.h"
+/* Extra fuel after an overrun cut, percent Q8. Quadratic decay over the
+   calibrated engine cycles follows the OEM closed-throttle table 0x1137A. */
+static u16 overrun_boost_q8(u32 now, u16 rpm, const u8 *c) {
+    Controls *s = &ecu.control;
+    u32 elapsed, total, left, q;
+    s->dfco_boost_q8 = 0;
+    if (!s->dfco_boost)
+        return 0;
+    total = (u32)c[CAL_DFCO_BOOST_CYCLES] * 2000UL; /* mrev; two revolutions per cycle */
+    elapsed = now - s->dfco_boost_at;
+    s->dfco_boost_at = now;
+    s->dfco_boost_mrev += (elapsed > 1000UL ? 1000UL : elapsed) * rpm / 60UL;
+    if (s->mode != ENGINE_RUNNING || c[CAL_DFCO_BOOST_PERCENT] <= 100U ||
+        s->dfco_boost_mrev >= total) {
+        s->dfco_boost = 0;
+        return 0;
+    }
+    left = total - s->dfco_boost_mrev;
+    q = (u32)(c[CAL_DFCO_BOOST_PERCENT] - 100U) * 256UL * left / total;
+    s->dfco_boost_q8 = (u16)(q * left / total);
+    return s->dfco_boost_q8;
+}
 void fuel_plan(u32 now, const Rotation *r, const u8 *c, EnginePlan *p) {
     Controls *s = &ecu.control;
     Sensors *in = &ecu.sensors;
@@ -49,6 +71,7 @@ void fuel_plan(u32 now, const Rotation *r, const u8 *c, EnginePlan *p) {
         pw = scale32(pw, s->afterstart, 100);
         pw = scale32(pw, s->applied_trim, 1024);
         pw = scale32(pw, s->ae_percent, 100);
+        pw = scale32(pw, (u16)(25600U + overrun_boost_q8(now, r->rpm, c)), 25600U);
     }
     /* Bound before adding dead time, including saturated scale32 results. */
     if (pw > 60000UL)

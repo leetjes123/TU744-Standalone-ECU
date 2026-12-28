@@ -30,7 +30,16 @@ void lambda_update(u32 now, const u8 *c, const EnginePlan *p) {
              in->clt.value >= (s8)c[0x7BE] && p->rpm >= get16(c + 0x7BA) &&
              p->rpm <= get16(c + 0x7BC) && (!c[0x7BF] || in->tps.value <= (s16)c[0x7BF] * 10) &&
              !p->fuel_cut && !p->spark_cut && !p->soft_fuel && !p->soft_spark && s->ae_percent == 100U &&
-             s->afterstart == 100U && !vehicle.antilag);
+             s->afterstart == 100U && !s->dfco_boost && !vehicle.antilag);
+    /* Overrun fuel cut (the DFCO flag): no trim while it is active and for
+       STFT_OVERRUN_HOLD_MS after it, while the sensor still reads the air of
+       the cut and ramped the trim up. The correction is held, not reset. */
+    if (s->dfco) {
+        s->trim_overrun = 1;
+        s->trim_overrun_at = now;
+    } else if (s->trim_overrun && now - s->trim_overrun_at >= STFT_OVERRUN_HOLD_MS)
+        s->trim_overrun = 0;
+    eligible = (u8)(eligible && !s->trim_overrun);
     if (c[0x600])
         eligible = (u8)(eligible && in->wideband_ready && in->afr10 > 0);
     else

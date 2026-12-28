@@ -82,7 +82,7 @@ static void monitor(void) {
     b[32] = (u8)(s->idle_spark10 / 10);
     b[33] = (u8)ecu.iac.target;
     b[34] = (u8)ecu.iac.position;
-    put16(b + 35, s->idle_target);
+    put16(b + 35, (u16)(s->idle_decay_q8 ? s->idle_decay_q8 >> 8 : s->idle_target));
     b[37] = cal_active()[0x5D8];
     b[38] = ecu.iac.state;
     b[40] = s->boost;
@@ -207,7 +207,10 @@ static void live_frame(u8 version) {
     b[22] = s->afterstart;
     b[23] = (u8)(s->ae_percent > 255U ? 255U : s->ae_percent);
     b[24] = (u8)(ecu.iac.position > 255U ? 255U : ecu.iac.position);
-    b[25] = (u8)(s->idle_target / 10U > 255U ? 255U : s->idle_target / 10U);
+    {
+        u16 idle_rpm = (u16)(s->idle_decay_q8 ? s->idle_decay_q8 >> 8 : s->idle_target);
+        b[25] = (u8)(idle_rpm / 10U > 255U ? 255U : idle_rpm / 10U);
+    }
     b[26] = (u8)(in->speed_kph > 255U ? 255U : in->speed_kph);
     b[27] = s->cell_rpm;
     b[28] = (u8)(s->cell_rpm_fraction > 255U ? 255U : s->cell_rpm_fraction);
@@ -390,7 +393,7 @@ static void execute(void) {
         reply(out, 18);
         return;
     }
-    if (cmd == 0x2F && (n == 1 || (n == 2 && (b[1] == 1U || b[1] == 2U)))) {
+    if (cmd == 0x2F && (n == 1 || (n == 2 && b[1] >= 1U && b[1] <= 3U))) {
         /* Timing health, version 1: worst foreground pass, interval between
            passes, tick service gap and plan age (ms), capture overruns and
            late output stages. Request byte 1 = 1 clears the maxima after
@@ -407,12 +410,15 @@ static void execute(void) {
         if (n == 2 && b[1] == 1U)
             timing_health.pass_max_ms = timing_health.interval_max_ms =
                 timing_health.tick_max_ms = timing_health.plan_age_max_ms = 0;
-        if (n == 2 && b[1] == 2U) {
+        if (n == 2 && b[1] >= 2U) {
             /* Version 2 appends the first capture failure (bytes 14..33),
                recovered resynchronizations (34..35) and the failed block's
                30 capture words (36..95). Level 15 publishes the reason last
-               and never changes the snapshot again; zero means none yet. */
-            out[0] = 2;
+               and never changes the snapshot again; zero means none yet.
+               Version 3 (request 2F 03) adds the one-tooth repairs kept in
+               sync: T0 counted an edge without a capture (96..97), a capture
+               T0 did not count (98..99). */
+            out[0] = b[1];
             memset(out + 14, 0, 82);
             put16(out + 14, timing_health.capture_reason);
             if (get16(out + 14)) {
@@ -431,9 +437,13 @@ static void execute(void) {
                     put16(out + 36U + i * 2U, timing_health.capture_words[i]);
             }
             put16(out + 34, timing_health.capture_resyncs);
+            if (b[1] == 3U) {
+                put16(out + 96, timing_health.capture_repairs[0]);
+                put16(out + 98, timing_health.capture_repairs[1]);
+            }
         }
         hal_unlock(lock);
-        reply(out, (u8)(n == 2 && b[1] == 2U ? 96U : 14U));
+        reply(out, (u8)(n == 2 && b[1] == 3U ? 100U : n == 2 && b[1] == 2U ? 96U : 14U));
         return;
     }
     if (cmd == 0x2B && n == 1) {

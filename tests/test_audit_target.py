@@ -85,7 +85,8 @@ def run(name, arguments=None, inject=None, isr=False):
             put(regs['T1'], 10)
             put(regs['T1IC'], 0x80)
             pending = True
-        if pending and cpu.psw & 0x800:
+        # The overflow handler runs at level 8, below an interrupt handler here.
+        if pending and cpu.psw & 0x800 and not isr:
             put(variables['capture_high'], 1)
             put(regs['T1IC'], 0)
             pending = False

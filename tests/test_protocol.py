@@ -23,7 +23,7 @@ def exchange(payload):
 
 lib.bridge_reset()
 client=Client(exchange)
-assert client.identity() == 'TU744 0.0.8'
+assert client.identity() == 'TU744 0.0.9'
 assert client.capabilities()['exact_dtc_parity'] is False
 assert client.storage() == dict(calibration_storage='eeprom', eeprom_bytes=8192,
                                calibration_copies=2, history_copies=2)
@@ -45,7 +45,11 @@ assert client.timing(clear=True)['cleared'] is True
 detail = client.timing_detail()
 assert detail['capture_fault']['reason'] == 'none' and detail['capture_resyncs'] == 0, detail
 assert 'block_words' not in detail['capture_fault'], detail
-assert exchange(bytes([0x2f, 3])) == b'\x01' and exchange(bytes([0x2f, 1, 0])) == b'\x01'
+# Version 3: version 2 plus the one-tooth repairs kept in sync (96..99).
+v3 = exchange(bytes([0x2f, 3]))
+assert len(v3) == 100 and v3[0] == 3 and v3[96:100] == bytes(4), v3
+assert v3[1:96] == exchange(bytes([0x2f, 2]))[1:96]
+assert exchange(bytes([0x2f, 4])) == b'\x01' and exchange(bytes([0x2f, 1, 0])) == b'\x01'
 words = [1000 + 385 * i for i in range(30)]
 reply = bytearray(96); reply[0] = 2
 reply[14:30] = b''.join(v.to_bytes(2, 'big') for v in [2, 1392, 1391, words[-1], words[-1], 0x7E, 0x200, 0xF64A])

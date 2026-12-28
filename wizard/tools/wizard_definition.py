@@ -40,7 +40,7 @@ def generate():
     axes = {}
     names = {0x400: 'RPM', 0x420: 'KPA', 0x440: 'TPS', 0x460: 'TEMP',
              0x610: 'IDLE_IGN_ERR', 0x740: 'ACCEL_RATE_X', 0x750: 'ACCEL_RATE_Y',
-             0x789: 'ACCEL_AMOUNT_RPM'}
+             0x789: 'ACCEL_AMOUNT_RPM', 0xAC4: 'CLOSED_IGN_RPM', 0xAE0: 'STFT_RPM'}
     def typ(bits, signed):
         return 'CellType::' + ('S' if signed else 'U') + ('16BE' if bits == 16 else '8')
     def axis(spec):

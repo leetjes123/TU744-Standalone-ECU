@@ -212,13 +212,22 @@ static void test_pending_injection(void) {
 }
 static void test_fine_and_reschedule(void) {
     u16 at;
-    /* ROM fine stage on the latest interval; an implausible one revokes angle. */
+    /* ROM fine stage on the latest interval, used as measured. */
     setup(); period_value = 1000; captured_value = 9000; T0 = 5;
     CHECK(fine(8, 0, 0, 5, &at) && at == 10000);
     CHECK(fine(3, 100, 1, 5, &at) && at == 9275);          /* 3 x 125 - 100 */
     CHECK(fine(1, 100, 1, 5, &at) && at == 9250);          /* max(125 - 100, 2 x 125) */
-    setup(); period_value = 3000; T0 = 5;
-    CHECK(!fine(8, 0, 0, 5, &at) && (ecu.authority.inhibits & INH_SYNC));
+    setup(); period_value = 3000; captured_value = 9000; T0 = 5;
+    CHECK(fine(8, 0, 0, 5, &at) && at == 12000 && !ecu.authority.inhibits);
+    setup(); period_value = 40; captured_value = 9000; T0 = 5;
+    CHECK(fine(8, 0, 0, 5, &at) && at == 9040 && !ecu.authority.inhibits);
+    /* No interval at all: only this stage is dropped. */
+    setup(); period_value = 0; T0 = 5;
+    CHECK(!fine(8, 0, 0, 5, &at) && !ecu.authority.inhibits && ecu.authority.late_events == 1);
+    /* One tooth late never revokes angle either. */
+    setup(); period_value = 40; T0 = 6;
+    (void)fine(8, 0, 0, 5, &at);
+    CHECK(!ecu.authority.inhibits);
     /* A lost charge compare is not a fault: the next pass cancels and
        reprograms both charge compares (38036), as the ROM does. */
     setup(); segment(1, 0, 0);
@@ -309,22 +318,24 @@ static void test_rotation_boundaries(void) {
         for (i = 0; i < 9; i++) for (offset = -1; offset <= 1; offset++) {
             if (!points[i] && offset < 0) continue;
             dt = points[i] + (u32)(s32)offset;
-            noise = (u8)(dt < 100 || dt < normal / 2);
             gap = (u8)(normal && dt * 2 > normal * 5 && dt * 2 < normal * 9);
             irregular = (u8)(normal && (dt * 5 < normal * 3 || dt * 5 > normal * 9));
             for (state = ROT_UNSYNCED; state <= ROT_VALID; state++) {
+                /* Without angle the search has no ratio limits of its own. */
+                u8 valid = (u8)(state == ROT_VALID);
+                noise = (u8)(dt < 100 || (valid && dt < normal / 2));
                 memset(&ecu.rotation, 0, sizeof(ecu.rotation));
                 ecu.rotation.state = (u8)state;
                 ecu.rotation.seen = 1; ecu.rotation.tooth = 13;
                 ecu.rotation.normal = normal; ecu.rotation.last = stamp - dt;
                 ecu.authority.inhibits = 0;
                 expected = noise ? (u8)state : dt > 250000 ? ROT_UNSYNCED :
-                    gap ? ROT_ACQUIRING : irregular ? ROT_UNSYNCED : (u8)state;
+                    !valid ? (u8)state : gap ? ROT_ACQUIRING : irregular ? ROT_UNSYNCED : (u8)state;
                 CHECK(rotation_edge(stamp) == (u8)(!noise && expected == ROT_VALID));
                 CHECK(ecu.rotation.state == expected);
                 CHECK(ecu.rotation.last == (noise ? stamp - dt : stamp));
-                CHECK(ecu.rotation.normal == (noise ? normal : dt > 250000 ? 0 : gap ? normal : dt));
-                CHECK(ecu.rotation.tooth == (noise || dt > 250000 ? 13 : gap ? 0 : 14));
+                CHECK(ecu.rotation.normal == (noise ? normal : dt > 250000 ? 0 : (valid && gap) ? normal : dt));
+                CHECK(ecu.rotation.tooth == (noise || dt > 250000 ? 13 : (valid && gap) ? 0 : 14));
             }
         }
     }
@@ -374,16 +385,40 @@ static void test_output_faults(void) {
     board_schedule(0);
     CHECK(!ecu.authority.inhibits && ecu.authority.injector_clamps >= 1);
     CHECK((u16)(injector_end[0] - CC30) == INJECTOR_MAX_TICKS);
-    /* Cranking: skip a charge whose fire, 1.5x stretched, is past 6 ms. */
+    /* Cranking: skip a charge whose fire is more than 6 ms away, measured on
+       the crank: one tooth and 4/8 at 6000 ticks a tooth, 2000 ticks into
+       this tooth, is 7000 ticks. The boundary prediction is not used. */
     setup(); ecu.control.mode = ENGINE_CRANKING; oem.dwell[0] = 3750;
     epoch = ecu.authority.epoch;
     fire_stage[0].mode = STAGE_COARSE; fire_stage[0].epoch = epoch;
-    T1 = 1000; fire_stage[0].predicted = (u16)(T1 + 6000U);
+    fire_stage[0].value = 21; fire_stage[0].fraction = 4;
+    T0 = 20; period_value = 6000; captured_value = 1000; T1 = 3000;
+    fire_stage[0].predicted = (u16)(T1 + 20000U);
+    charge(0, 0, epoch);
+    CHECK(!PIN_COIL_A && ecu.authority.coil_active[0] && !ecu.authority.late_events);
+    /* The same angle on a crank that has almost stopped: 11000 ticks. */
+    setup(); ecu.control.mode = ENGINE_CRANKING; oem.dwell[0] = 3750;
+    epoch = ecu.authority.epoch;
+    fire_stage[0].mode = STAGE_COARSE; fire_stage[0].epoch = epoch;
+    fire_stage[0].value = 21; fire_stage[0].fraction = 4;
+    T0 = 20; period_value = 8000; captured_value = 1000; T1 = 2000;
+    fire_stage[0].predicted = (u16)(T1 + 3000U);
     charge(0, 0, epoch);
     CHECK(PIN_COIL_A && !ecu.authority.coil_active[0] && ecu.authority.late_events == 1);
-    fire_stage[0].predicted = (u16)(T1 + 4000U);
+    /* A timed fire is judged by its compare time. */
+    fire_stage[0].mode = STAGE_TIMED; fire_stage[0].value = (u16)(T1 + 7600U);
+    charge(0, 0, epoch);
+    CHECK(PIN_COIL_A && ecu.authority.late_events == 2);
+    fire_stage[0].value = (u16)(T1 + 4000U);
     charge(0, 0, epoch);
     CHECK(!PIN_COIL_A && ecu.authority.coil_active[0]);
+    /* Running: no such limit. */
+    setup(); ecu.control.mode = ENGINE_RUNNING; oem.dwell[0] = 3750;
+    epoch = ecu.authority.epoch;
+    fire_stage[0].mode = STAGE_TIMED; fire_stage[0].epoch = epoch;
+    T1 = 2000; fire_stage[0].value = (u16)(T1 + 9000U);
+    charge(0, 0, epoch);
+    CHECK(!PIN_COIL_A && ecu.authority.coil_active[0] && !ecu.authority.late_events);
     /* Read-back used by the stall recovery. */
     setup(); CHECK(hal_outputs_off());
     charge_first_coil(); CHECK(!hal_outputs_off());

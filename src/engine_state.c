@@ -67,7 +67,8 @@ void limits_update(u32 now, const Rotation *r, const u8 *c, EnginePlan *p) {
     Sensors *in = &ecu.sensors;
     u16 threshold, exit_rpm;
     s16 min_clt;
-    u8 method, eligible;
+    u32 fall;
+    u8 method, eligible, predicted, was_cut;
     p->fuel_cut = p->spark_cut = 0;
     p->soft_fuel = p->soft_spark = 0;
     if (r->rpm >= get16(c + 0x5DB))
@@ -118,10 +119,35 @@ void limits_update(u32 now, const Rotation *r, const u8 *c, EnginePlan *p) {
     exit_rpm = get16(c + CAL_DFCO_EXIT_RPM);
     exit_rpm = (u16)(s->idle_target + (exit_rpm ? exit_rpm : DFCO_EXIT_RPM_DEFAULT));
     min_clt = c[CAL_DFCO_MIN_CLT] ? (s16)c[CAL_DFCO_MIN_CLT] : DFCO_MIN_CLT_DEFAULT;
+    was_cut = s->dfco;
+    /* Fall rate over fixed windows, averaged with the previous window: rpm
+       is measured once per revolution and is noisy over a single window. */
+    if (s->mode != ENGINE_RUNNING) {
+        s->dfco_fall_rate = 0;
+        s->dfco_rpm_ref = r->rpm;
+        s->dfco_rate_at = now;
+    } else if (now - s->dfco_rate_at >= DFCO_RATE_PERIOD_MS) {
+        fall = r->rpm < s->dfco_rpm_ref
+                   ? (u32)(s->dfco_rpm_ref - r->rpm) * 1000UL / (now - s->dfco_rate_at)
+                   : 0UL;
+        s->dfco_fall_rate = (u16)(((u32)s->dfco_fall_rate + (fall > 65535UL ? 65535UL : fall)) / 2UL);
+        s->dfco_rpm_ref = r->rpm;
+        s->dfco_rate_at = now;
+    }
+    fall = (u32)s->dfco_fall_rate * c[CAL_DFCO_PREDICT] / 100UL; /* rpm lost in the lead time */
+    predicted = (u8)(c[CAL_DFCO_PREDICT] && s->mode == ENGINE_RUNNING &&
+                     (u32)r->rpm <= (u32)exit_rpm + fall);
+    /* An early end must not re-enter above the entry rpm on the way down. */
+    if (!c[CAL_DFCO_PREDICT] || !s->throttle_closed || s->mode != ENGINE_RUNNING ||
+        r->rpm <= exit_rpm)
+        s->dfco_predicted = 0;
+    else if (s->dfco && predicted)
+        s->dfco_predicted = 1;
     eligible =
         (u8)((c[0x5D4] & CFG_DFCO) && s->mode == ENGINE_RUNNING &&
              s->throttle_closed && in->clt.quality == QUALITY_VALID && in->clt.value >= min_clt &&
-             r->rpm > exit_rpm && (s->dfco || r->rpm > get16(c + 0x5E9)));
+             r->rpm > exit_rpm && !predicted && !s->dfco_predicted &&
+             (s->dfco || r->rpm > get16(c + 0x5E9)));
     if (!eligible) {
         s->dfco = 0;
         s->dfco_waiting = 0;
@@ -133,8 +159,15 @@ void limits_update(u32 now, const Rotation *r, const u8 *c, EnginePlan *p) {
         if (now - s->dfco_at >= (u32)c[0x603] * 100UL)
             s->dfco = 1;
     }
-    if (s->dfco)
+    if (s->dfco) {
         p->fuel_cut |= CUT_DFCO;
+        s->dfco_boost = 0;
+    } else if (was_cut && s->mode == ENGINE_RUNNING && c[CAL_DFCO_BOOST_PERCENT]) {
+        /* The walls dried during the cut: fuel_plan decays this boost. */
+        s->dfco_boost = 1;
+        s->dfco_boost_at = now;
+        s->dfco_boost_mrev = 0;
+    }
     if (s->mode == ENGINE_CRANKING && in->tps.quality == QUALITY_VALID && in->tps.value >= 900)
         p->fuel_cut |= CUT_FLOOD;
     if (in->map.quality == QUALITY_VALID && in->map.value > get16(c + CAL_MAX_MAP)) {

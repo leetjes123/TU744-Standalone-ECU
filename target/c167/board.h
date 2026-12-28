@@ -65,6 +65,7 @@ u8 hal_knock_sample(u16 *raw);
 u16 hal_hard_lock(void);
 void hal_hard_unlock(u16 old);
 void board_schedule(u32 captured);
+void board_schedule_tick(u32 captured, u8 tooth);
 void board_ignition_segment(u8 tooth, u32 stamp, u16 counter, u16 interval);
 void board_capture_init(void);
 void board_outputs_init(void);
@@ -74,6 +75,13 @@ extern volatile u16 capture_schedule_counter;
 extern volatile u16 capture_overruns, capture_blocks;
 void board_ssc_tick(void);
 extern volatile u16 capture_high;
+extern volatile u8 t1_wrap_seen;
+/* High word for a T1 value, as ROM 2B0D2..2B0E0 (F7AE, FD08.9). The overflow
+   handler runs at level 8 and may be held off, so the word alone can be one
+   behind: t1_wrap_seen is set with the increment and cleared by the 1 ms tick
+   and crank capture while T1 is in its upper half. Clear and a lower-half value mean T1 has
+   wrapped but the increment is still pending. */
+#define CLOCK_HIGH(low) ((u16)(capture_high + (u16)(!t1_wrap_seen && (u16)(low) < 0x8000U)))
 extern volatile u8 coil_phase[2];
 extern volatile u16 coil_event_epoch[2];
 #endif

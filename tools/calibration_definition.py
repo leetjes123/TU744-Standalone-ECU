@@ -234,6 +234,17 @@ def generate():
     scalar('Overrun entry RPM', 0x5E9, 16, 'RPM', 0, 10000, category='Rev limit and fuel cut')
     scalar('Overrun exit margin', 0x93E, 16, 'RPM', 0, 2000, category='Rev limit and fuel cut',
            description='Resume fuel at idle target plus this margin. 0 keeps the legacy 200 RPM margin. Firmware 0.0.2 or later; live tunable.')
+    scalar('Overrun early end lead time', 0x978, 8, 's', 0, 2, 'X/100', 2, 'Rev limit and fuel cut',
+           description='Ends the overrun cut when the engine would reach the fuel return speed within this time at '
+                       'the measured fall rate, and keeps it off until the throttle opens or the return speed is '
+                       'reached. 0 = off. Start at 0.5 s. Live tunable.')
+    scalar('Overrun fuel return boost', 0x979, 8, '%', 0, 200, category='Rev limit and fuel cut',
+           description='Fuel multiplier when the overrun cut ends, decaying to neutral over the boost cycles. '
+                       '0 = off. OEM closed-throttle value is about 120%. Live tunable.',
+           valid='0 or 101..200 %')
+    scalar('Overrun fuel return boost cycles', 0x97A, 8, 'cycles', 0, 64, category='Rev limit and fuel cut',
+           description='Engine cycles (two revolutions) over which the boost decays. Must be at least 1 when the '
+                       'boost is on. OEM is about 12. Live tunable.')
     scalar('Overrun minimum coolant', 0x975, 8, 'C', 0, 150, category='Rev limit and fuel cut',
            description='Overrun fuel cut only at or above this coolant temperature. 0 = 60 C (firmware '
                        '0.0.7 and older behaviour). Firmware 0.0.8 or later; live tunable.')
@@ -294,6 +305,11 @@ def generate():
            description='Idle feedback runs only below idle target plus this margin; above it the valve holds '
                        'base position and closes slowly (dashpot), with or without overrun cut. 0 = no '
                        'limit (firmware 0.0.7 behaviour). Firmware 0.0.8 or later; live tunable.')
+    scalar('Idle target decay time', 0x97B, 8, 's', 0, 2, 'X/100', 2, 'Idle',
+           description='Idle feedback starts its target at the engine speed and decays to the idle target table '
+                       'with this time constant, so coasting down does not kick the valve shut and an engine '
+                       'falling faster than the target gets more air and advance. 0 = table target from the '
+                       'start. OEM behaviour is about 0.5 s. Live tunable.')
     scalar('Idle spark retard limit while falling', 0x974, 8, 'deg', 0, 20, 'X/2', 1, 'Idle',
            description='While RPM is falling (more than 200 rpm/s), idle spark correction retards at most '
                        'this much. 0 = no limit. Firmware 0.0.8 or later; live tunable.')

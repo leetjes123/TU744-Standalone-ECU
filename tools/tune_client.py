@@ -207,7 +207,8 @@ class Client:
         w = [int.from_bytes(b[n:n+2], 'big') for n in range(14, 30, 2)]
         health['capture_fault'] = dict(
             reason={0:'none', 1:'queue full', 2:'counter/capture mismatch',
-                    4:'unstable first capture'}.get(w[0], 'unknown'),
+                    4:'unstable first capture', 5:'one-tooth repair: counted edge without capture',
+                    6:'one-tooth repair: capture not counted'}.get(w[0], 'unknown'),
             reason_code=w[0], counter=w[1], expected_counter=w[2],
             counter_delta=(w[1]-w[2]) & 65535, captured_timer=w[3],
             latest_capture_timer=w[4], capture_interrupt_register=w[5],

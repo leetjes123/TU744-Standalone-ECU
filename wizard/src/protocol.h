@@ -89,6 +89,10 @@ struct TimingHealth {
     uint16_t captureReason=0, counter=0, expected=0, last=0, latest=0, irq=0, pec=0, dest=0, resyncs=0;
     uint8_t head=0, tail=0, next=0, count=0;
     uint16_t words[30]={};
+    // Version 3 (2F 03, firmware with the one-tooth crank repair): repairs
+    // kept in sync. [0] T0 counted an edge without a capture, [1] a capture
+    // T0 did not count. hasRepairs is false for a version 2 reply.
+    bool hasRepairs=false; uint16_t repairs[2]={};
 };
 bool DecodeTimingHealth(const unsigned char* data, int length, TimingHealth& out);
 const char* CaptureFailureName(int reason);

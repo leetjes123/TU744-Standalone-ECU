@@ -191,7 +191,10 @@ last delivered value.
 - **Live output health** lists the inhibit mask, the first inhibit since
   reset, the last trip source, the latch clears, the output event counters
   and crank capture resyncs and overruns.
-- **Read timing health** reads command `2F 02`. It shows the worst main loop
+- **Read timing health** reads command `2F 03` (`2F 02` on older firmware).
+  With firmware that follows the OEM crank path it also shows how many
+  one-tooth counter/capture differences and off-by-one gaps were absorbed
+  without losing sync. It shows the worst main loop
   pass, the gap between passes, the tick service gap and plan age, and the
   first crank capture failure since ECU reset.
 - **Read and reset maxima** does the same and then resets the maxima.

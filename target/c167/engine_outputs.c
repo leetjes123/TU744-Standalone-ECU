@@ -166,15 +166,16 @@ static u8 event_claim(u8 id, u16 cycle) {
     return 1;
 }
 /* Capture-anchored fine timing from the most recent PEC words, as in the
-   OEM CC0/CC4/CC6 first stage. A noise interval revokes angle authority. */
+   OEM CC0/CC4/CC6 first stage. */
 static void late_event(void) {
     if (ecu.authority.late_events != 65535U) ecu.authority.late_events++;
 }
 /* OEM fine stage (CC6INT 3897E / CC4INT 38B1E, CC0INT 38944): the capture of
    the coarse tooth plus (last interval >> 3) x substeps; a charge on the CC6
    path subtracts its correction and keeps at least two substeps. Standalone
-   guards only: a stage serviced one tooth late anchors to its own tooth's
-   capture, and an implausible interval revokes angle. */
+   guard only: a stage serviced one tooth late anchors to its own tooth's
+   capture. As on the ROM an odd latest interval is used as measured; it moves
+   this one edge by at most the interval error and never revokes angle. */
 static u8 fine(u16 fraction, u16 correction, u8 full, u16 expected, u16 *at) {
     u16 capture, period, counter;
     u8 late = 0;
@@ -189,9 +190,8 @@ static u8 fine(u16 fraction, u16 correction, u8 full, u16 expected, u16 *at) {
         capture = (u16)(capture - period);
         late = 1;
     }
-    if (!period || (u32)period * 5UL < ecu.rotation.normal * 3UL ||
-        (u32)period * 5UL > ecu.rotation.normal * 9UL) {
-        safety_inhibit(INH_SYNC, ecu.milliseconds); return 0;
+    if (!period) {
+        late_event(); return 0;
     }
     *at = (u16)(capture + oem_angle_refine(period, fraction, correction, full));
     if (late && (s16)(*at - T1) <= 12) {
@@ -346,24 +346,24 @@ static u16 injection_window_ticks(void) {
 }
 /* Run once per delivered capture block in XP1. Start descriptors are separate
    from an already charging coil, allowing overlapping dwell at high speed. */
-/* Injection (standalone) and the tach, once per delivered capture block in XP1. */
-void board_schedule(u32 captured) {
+/* Injection (standalone). Returns 0 when this delivery is skipped altogether. */
+static u8 injections(u32 captured, u8 tooth) {
     u16 target, counts, cycle, lock, reference, window;
     u32 delay, now;
     u8 ch;
     InjectorTicket ticket;
-    if (ecu.rotation.state != ROT_VALID || ecu.authority.inhibits) return;
+    if (ecu.rotation.state != ROT_VALID || ecu.authority.inhibits) return 0;
     window = injection_window_ticks();
     now = hal_capture_clock(); reference = T7;
     if (now - captured > ecu.rotation.normal * 30UL) {
-        late_event(); return; /* block delivered too late: skip its events */
+        late_event(); return 0; /* block delivered too late: skip its events */
     }
     reference = (u16)(reference - (u16)(now - captured));
     for (ch = 0; ch < 2; ch++) {
         target = (u16)(ecu.authority.plan.injection_phase10 / 60U + (ch ? 30U : 0U));
         cycle = ecu.rotation.cycle;
-        if (target < ecu.rotation.tooth) cycle++;
-        counts = target >= ecu.rotation.tooth ? target - ecu.rotation.tooth : target + 60U - ecu.rotation.tooth;
+        if (target < tooth) cycle++;
+        counts = target >= tooth ? target - tooth : target + 60U - tooth;
         delay = ecu.rotation.normal * counts;
         if (delay > 30000UL || (s32)(captured + delay - hal_capture_clock()) < 128L) continue;
         /* Plan-derived admission checks run here, preemptible: this section
@@ -408,6 +408,13 @@ void board_schedule(u32 captured) {
         }
         hal_unlock(lock);
     }
+    return 1;
+}
+/* Between block ends: a half turn can outlast the 16-bit T7 reach. */
+void board_schedule_tick(u32 captured, u8 tooth) { (void)injections(captured, tooth); }
+/* Injection and the tach, once per delivered capture block in XP1. */
+void board_schedule(u32 captured) {
+    if (!injections(captured, ecu.rotation.tooth)) return;
     oem_prepare();
     if ((ecu.rotation.tooth == 1U || ecu.rotation.tooth == 31U) && !tach_active) {
         PIN_TACH = 1; tach_active = 1; CC27IR = 0; CC27 = (u16)(T7 + 3750U);
@@ -455,14 +462,29 @@ static u16 dwell_ticks(u8 ch, u16 unit) {
 /* Charge now: the ROM's CC6INT/CC4INT timed stage. Only the CC6 path hands
    the fire to charge time when FD1C.10 or FD1C.13 ask for it (38A80). */
 static void charge(u8 ch, u8 cc6, u16 epoch) {
-    u16 lock = hal_lock(), ahead;
-    /* Not running: skip a charge whose stored angle fire, stretched 1.5x by
-       a compression slowdown, would come after 6 ms. The watchdog (6.5 ms)
-       would otherwise end it at an unknown angle. */
+    u16 lock = hal_lock(), counter, capture, period;
+    s16 teeth;
+    s32 ahead;
+    /* Not running: skip a charge whose fire is more than 6 ms away, so the
+       watchdog (6.5 ms) does not end it at an unknown angle. An angle fire is
+       timed from the crank as it turns now: teeth left to its coarse tooth
+       and its substeps at the latest tooth period, less the time since that
+       tooth. The time predicted at the boundary uses the half-turn average,
+       which on compression is far off: the crank is faster than that up to
+       the fire point (emulator: 8.2 ms predicted for a 3 ms charge at +/-30 %
+       speed ripple, every spark skipped). */
     if (ecu.control.mode != ENGINE_RUNNING && fire_stage[ch].mode != STAGE_NONE &&
         fire_stage[ch].epoch == ecu.authority.epoch) {
-        ahead = (u16)(fire_stage[ch].predicted - T1);
-        if (ahead < 0x8000U && (u32)ahead * 3UL > CRANK_FIRE_LIMIT_TICKS * 2UL) {
+        ahead = 0;
+        if (fire_stage[ch].mode == STAGE_TIMED)
+            ahead = (s16)(fire_stage[ch].value - T1);
+        else if (board_capture_snapshot(&counter, &capture, &period)) {
+            teeth = (s16)(fire_stage[ch].value - counter);
+            if (teeth < 0) teeth = 0;
+            ahead = (s32)((u32)teeth * period + (u32)fire_stage[ch].fraction * (period >> 3)) -
+                    (s32)(u16)(T1 - capture);
+        }
+        if (ahead > (s32)CRANK_FIRE_LIMIT_TICKS) {
             hal_unlock(lock); late_event(); return;
         }
     }

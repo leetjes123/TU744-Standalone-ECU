@@ -295,7 +295,7 @@ void App::drawDeveloper() {
             ImGui::TextWrapped("Gain measurements need a controlled sensor stimulus to interpret; no pass limit is applied. "
                                "Fuel and spark are released again once the job has ended with the engine stopped.");
     } else ImGui::TextDisabled("%s",connected?"Knock detail not read yet.":"Disconnected.");
-    ImGui::SeparatorText("Timing health and crank capture snapshot (command 2F 02)");
+    ImGui::SeparatorText("Timing health and crank capture snapshot (command 2F 03, 2F 02 on older firmware)");
     ImGui::BeginDisabled(ecuBusy() || !connected);
     if(ImGui::Button("Read timing health",ImVec2(S(180),S(32)))) readTimingHealth(false);
     ImGui::SameLine();
@@ -308,8 +308,15 @@ void App::drawDeveloper() {
                 h.passMaxMs,h.intervalMaxMs,h.tickMaxMs,h.planAgeMaxMs);
     ImGui::Text("Capture overruns %u, capture resyncs %u, late output events %u",h.captureOverruns,h.resyncs,h.lateEvents);
     ImGui::Spacing();
+    if(h.hasRepairs)
+        ImGui::Text("Absorbed without losing sync: %u T0/capture differences of one, %u gaps found one tooth off",
+                    h.repairs[0],h.repairs[1]);
+    else ImGui::TextDisabled("Crank repair counters need firmware with command 2F 03.");
     ImGui::TextColored(h.captureReason?amber:cyan,"First capture failure: %s",CaptureFailureName(h.captureReason));
     if(!h.captureReason) return;
+    if(h.captureReason==5 || h.captureReason==6)
+        ImGui::TextWrapped("The ECU kept sync and took T0 as the new reference at the block end, as the OEM does. The block below "
+                           "is the first one affected; an ignition event armed in it may have fired one tooth off.");
     ImGui::TextWrapped("The ECU keeps only the first failure since reset. A missed edge is detected when its block ends "
                        "(tooth 1 or 31), so the edge may have been lost earlier in the block.");
     ImGui::Text("T0 tooth counter %u, expected %u (difference %u); block of %u capture words",

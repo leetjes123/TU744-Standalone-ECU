@@ -39,13 +39,13 @@ for line in hex_bytes.decode().splitlines():
 
 FIELDS = {
     'Ecu': ['rotation', 'authority', 'control', 'milliseconds', 'foreground_stamp', 'cal', 'protocol'],
-    'Rotation': ['state', 'tooth', 'epoch', 'cycle', 'normal', 'last', 'rpm', 'losses'],
+    'Rotation': ['state', 'tooth', 'epoch', 'cycle', 'normal', 'last', 'rpm', 'losses', 'loss_reason', 'loss_tooth'],
     'Authority': ['plan', 'inhibits', 'epoch', 'coil_active', 'first_reason', 'spark_draining',
                   'feedback_missing', 'feedback_invalid', 'feedback_correction', 'late_events'],
     'EnginePlan': ['epoch', 'max_age_ms', 'stamp', 'dwell_us', 'pulse_us', 'trigger10',
                    'advance10', 'injection_phase10', 'spark_cut', 'fuel_cut', 'soft_spark', 'dwell_feedback'],
     'Controls': ['mode'],
-    'TimingHealth': ['capture_resyncs', 'capture_reason'],
+    'TimingHealth': ['capture_resyncs', 'capture_reason', 'capture_repairs'],
     'Calibration': ['bytes', 'valid', 'active', 'generation'],
     'Protocol': ['ring', 'head', 'tail', 'tx', 'tx_length'],
 }
@@ -200,7 +200,7 @@ class Run:
                     losses=self.value(self.rotation, 'Rotation', 'losses', 4),
                     capture_blocks=m.mem.read16(variables['capture_blocks']),
                     capture_overruns=m.mem.read16(variables['capture_overruns']),
-                    pec_transfers=m.pec.by_channel[6], irq_count=m.itc.taken,
+                    pec_transfers=m.pec.by_channel[2], irq_count=m.itc.taken,
                     outputs=outputs, pc=hex(m.cpu.pc()), stack=self.max_stack, user=self.max_user,
                     max_masked_cycles=self.max_masked, pulse_widths_us=widths,
                     fire_error_us=fire_errors)

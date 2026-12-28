@@ -252,7 +252,7 @@ bool InhibitLatches(int bit, bool before008) {
     return bit==4 || bit==7 || bit==8 || (before008 && bit==5);
 }
 bool DecodeTimingHealth(const unsigned char* d,int len,TimingHealth& out) {
-    if(!d || len!=96 || d[0]!=2) return false;
+    if(!d || !((len==96 && d[0]==2) || (len==100 && d[0]==3))) return false;
     TimingHealth h;
     h.passMaxMs=word(d+2); h.intervalMaxMs=word(d+4); h.tickMaxMs=word(d+6); h.planAgeMaxMs=word(d+8);
     h.captureOverruns=word(d+10); h.lateEvents=word(d+12);
@@ -261,12 +261,15 @@ bool DecodeTimingHealth(const unsigned char* d,int len,TimingHealth& out) {
     h.head=d[30]; h.tail=d[31]; h.next=d[32]; h.count=d[33]; h.resyncs=word(d+34);
     if(h.count>30) return false;
     for(int i=0;i<30;++i) h.words[i]=word(d+36+2*i);
+    if(len==100) { h.hasRepairs=true; h.repairs[0]=word(d+96); h.repairs[1]=word(d+98); }
     out=h; return true;
 }
 const char* CaptureFailureName(int reason) {
     switch(reason) {
     case 0: return "None since ECU reset"; case 1: return "Worker starved (capture queue full)";
     case 2: return "Counted edge without a capture (missed edge)"; case 4: return "Acquisition seed failed";
+    case 5: return "Counted edge without a capture, repaired (sync kept)";
+    case 6: return "Capture without a counted edge, repaired (sync kept)";
     default: return "Unknown";
     }
 }
@@ -359,9 +362,12 @@ bool EcuProtocol::knockJob(uint8_t action) {
     return transact(request,2,r,1,1200)==1 && r[0]==0;
 }
 bool EcuProtocol::timingHealth(TimingHealth& out,bool clearMaxima) {
-    unsigned char b[96];
-    const unsigned char request[]={0x2F,2};
-    if(transact(request,2,b,sizeof(b))!=96 || !DecodeTimingHealth(b,96,out)) return false;
+    unsigned char b[100];
+    // Version 3 adds the crank repair counters; firmware without it rejects
+    // 2F 03, so fall back to version 2.
+    const unsigned char v3[]={0x2F,3}, v2[]={0x2F,2};
+    if(!(transact(v3,2,b,sizeof(b))==100 && DecodeTimingHealth(b,100,out)) &&
+       !(transact(v2,2,b,sizeof(b))==96 && DecodeTimingHealth(b,96,out))) return false;
     if(clearMaxima) {
         const unsigned char clear[]={0x2F,1}; unsigned char r[14];
         if(transact(clear,2,r,sizeof(r))!=14) return false;

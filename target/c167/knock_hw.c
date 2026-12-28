@@ -24,7 +24,7 @@ void hal_knock_cancel(void) {
 }
 void hal_knock_configure(u8 filter) { board_knock_ic_release(filter); }
 /* The capture owner calls this on the first edge, before rotation decoding.
-   No lock here: capture runs at level 15 and must never lower its priority. */
+   No lock here: capture runs at level 14 and must never lower its priority. */
 void board_knock_crank_seen(void) {
     if (!knock.bench) return;
     knock.bench = knock.valid = knock.decision = knock.recent = knock.qualified = 0;

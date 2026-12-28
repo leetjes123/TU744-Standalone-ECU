@@ -530,7 +530,7 @@ void App::readTimingHealth(bool clearMaxima) {
     if(ecu.timingHealth(health,clearMaxima)) {
         timingHealth=health; timingHealthValid=true; timingHealthAt=GetTickCount64();
         snprintf(statusLine,sizeof(statusLine),clearMaxima?"Timing health read; maxima reset":"Timing health read");
-    } else snprintf(statusLine,sizeof(statusLine),"Timing health unavailable: the ECU did not answer command 2F 02");
+    } else snprintf(statusLine,sizeof(statusLine),"Timing health unavailable: the ECU did not answer command 2F 03/02");
     if(!updateOnly) ecu.startMonitor();
 }
 bool App::readKnockDetail(bool withJob,bool quiet) {

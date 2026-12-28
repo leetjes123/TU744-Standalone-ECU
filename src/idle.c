@@ -6,6 +6,8 @@ void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
     u8 mode, ix, close_to_target;
     s32 error, p, change, output;
     u16 fraction;
+    s32 table_q8;
+    u32 diff, step, tau;
     AxisAt at_clt;
     maximum = get16(c + CAL_IAC_MAX);
     axis_at(c + 0x460, 16, ecu.sensors.clt.value, 1, &at_clt);
@@ -43,7 +45,25 @@ void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
         base = (u16)(base + (u32)start * (duration - age) / duration);
     fan_steps = s->fan_request ? c[0x8C0] : 0;
     base = (u16)(base + fan_steps);
-    error = (s32)s->idle_target - r->rpm;
+    /* Feedback starts on the engine speed and the target decays to the table,
+       as the OEM target does: no valve kick on entry while coasting down, and
+       an engine falling faster than the target reads as underspeed. */
+    tau = (u32)c[CAL_IDLE_TARGET_TAU] * 10UL;
+    table_q8 = (s32)s->idle_target * 256L;
+    if (mode != IDLE_FEEDBACK || !tau) {
+        s->idle_decay_q8 = 0;
+    } else if (s->idle_mode != mode) {
+        s->idle_decay_q8 = (s32)r->rpm * 256L > table_q8 ? (s32)r->rpm * 256L : 0;
+    } else if (s->idle_decay_q8 > table_q8) {
+        diff = (u32)(s->idle_decay_q8 - table_q8);
+        step = dt >= tau ? diff : diff / tau * dt + diff % tau * dt / tau;
+        if (!step)
+            step = 1UL;
+        s->idle_decay_q8 = step >= diff ? 0 : s->idle_decay_q8 - (s32)step;
+    } else {
+        s->idle_decay_q8 = 0;
+    }
+    error = (s->idle_decay_q8 ? s->idle_decay_q8 / 256L : (s32)s->idle_target) - r->rpm;
     if (error > -(s32)c[0x604] && error < (s32)c[0x604])
         error = 0;
     /* Steps mode moves only by the interval step; the hidden PI gains stay inert. */
@@ -101,7 +121,7 @@ void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
                                     : change);
             if ((change > 0 && output < maximum) || (change < 0 && output > 0))
                 s->idle_integral = clamp32(s->idle_integral + change, -220000L, 220000L);
-            if (!error && !s->fan_request) {
+            if (!error && !s->fan_request && !s->idle_decay_q8) {
                 s->idle_settled_integral = s->idle_integral;
                 s->idle_settled_valid = 1;
             }

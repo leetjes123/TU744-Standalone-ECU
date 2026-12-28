@@ -8,57 +8,68 @@ const AxisDef AXIS_ACCEL_RATE_Y = {"ACCEL_RATE_Y", 1872, 6, CellType::U8, "Previ
 const AxisDef AXIS_ACCEL_AMOUNT_RPM = {"ACCEL_AMOUNT_RPM", 1929, 8, CellType::U16BE, "RPM", 1, 0, nullptr};
 static const float AXIS_VOLTAGE_VALUES[] = {4.0f, 6.0f, 8.0f, 10.0f, 12.0f, 14.0f, 16.0f, 18.0f};
 const AxisDef AXIS_VOLTAGE = {"VOLTAGE", -1, 8, CellType::U8, "V", 1, 0, AXIS_VOLTAGE_VALUES};
+const AxisDef AXIS_CLOSED_IGN_RPM = {"CLOSED_IGN_RPM", 2756, 8, CellType::S16BE, "RPM above idle target", 1, 0, nullptr};
 const AxisDef AXIS_IDLE_IGN_ERR = {"IDLE_IGN_ERR", 1552, 8, CellType::S16BE, "RPM error", 1, 0, nullptr};
+const AxisDef AXIS_STFT_RPM = {"STFT_RPM", 2784, 8, CellType::U16BE, "RPM", 1, 0, nullptr};
 static const float AXIS_MAP_ADC_VALUES[] = {0.0f, 68.0f, 136.0f, 205.0f, 273.0f, 341.0f, 409.0f, 477.0f, 546.0f, 614.0f, 682.0f, 750.0f, 818.0f, 887.0f, 955.0f, 1023.0f};
 const AxisDef AXIS_MAP_ADC = {"MAP_ADC", -1, 16, CellType::U8, "ADC", 1, 0, AXIS_MAP_ADC_VALUES};
 const AxisDef AXIS_TPS = {"TPS", 1088, 16, CellType::U16BE, "TPS %", 1, 0, nullptr};
-static const float AXIS_FIXED_10_VALUES[] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f};
-const AxisDef AXIS_FIXED_10 = {"FIXED_10", -1, 16, CellType::U8, "point", 1, 0, AXIS_FIXED_10_VALUES};
-static const float AXIS_FIXED_11_VALUES[] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
-const AxisDef AXIS_FIXED_11 = {"FIXED_11", -1, 8, CellType::U8, "point", 1, 0, AXIS_FIXED_11_VALUES};
-static const float AXIS_FIXED_12_VALUES[] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
-const AxisDef AXIS_FIXED_12 = {"FIXED_12", -1, 6, CellType::U8, "point", 1, 0, AXIS_FIXED_12_VALUES};
-const AxisDef AXIS_FIXED_13 = {"FIXED_13", 2592, 16, CellType::U16BE, "RPM", 1, 0, nullptr};
+static const float AXIS_FIXED_12_VALUES[] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f};
+const AxisDef AXIS_FIXED_12 = {"FIXED_12", -1, 16, CellType::U8, "point", 1, 0, AXIS_FIXED_12_VALUES};
+static const float AXIS_FIXED_13_VALUES[] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
+const AxisDef AXIS_FIXED_13 = {"FIXED_13", -1, 8, CellType::U8, "point", 1, 0, AXIS_FIXED_13_VALUES};
+static const float AXIS_FIXED_14_VALUES[] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
+const AxisDef AXIS_FIXED_14 = {"FIXED_14", -1, 6, CellType::U8, "point", 1, 0, AXIS_FIXED_14_VALUES};
+const AxisDef AXIS_FIXED_15 = {"FIXED_15", 2592, 16, CellType::U16BE, "RPM", 1, 0, nullptr};
 const AxisDef AXIS_LOAD = {"Load", -2, 16, CellType::U16BE, "kPa / TPS %", 1, 0};
 static const TableDef tableDefs[] = {
 {"Running VE", "Fuel", 0, 16, 16, CellType::U8, "VE %", 1.0f, 0.0f, &AXIS_RPM, &AXIS_LOAD, 0, 255, false, "Volumetric efficiency for the air-charge fuel calculation. Columns: RPM; rows: MAP. Offset 0x000."},
 {"Target AFR", "Fuel", 512, 16, 16, CellType::U8, "AFR", 0.1f, 0.0f, &AXIS_RPM, &AXIS_LOAD, 7, 22, false, "Closed-loop target, and fuel scaling when \"Use target AFR in fuel calculation\" is on. Offset 0x200. ECU accepts 7.0..22.0 AFR."},
-{"Cranking VE", "Fuel - start and warm-up", 1168, 1, 16, CellType::U16BE, "VE %", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 0, 1000, false, "Replaces running VE while cranking; not a pulsewidth. Includes MAP in speed-density mode. Offset 0x490. ECU accepts 0..1000 %."},
+{"Cranking VE", "Fuel - start and warm-up", 1168, 1, 16, CellType::U16BE, "VE %", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 0, 4000, false, "Replaces running VE while cranking; not a pulsewidth. Includes MAP in speed-density mode. Values that need more than 25 ms per pulse also need \"Longest cranking pulse\". Offset 0x490. ECU accepts 0..4000 %."},
 {"Warm-up multiplier", "Fuel - start and warm-up", 1152, 1, 16, CellType::U8, "%", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 0, 255, false, "100% is neutral. Running fuel only. Offset 0x480."},
 {"After-start multiplier", "Fuel - start and warm-up", 1200, 1, 16, CellType::U8, "%", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 100, 255, false, "100% is neutral. Starts at this value and decays linearly to 100% over the after-start duration. Offset 0x4B0. ECU accepts 100..255 %."},
-{"After-start duration", "Fuel - start and warm-up", 1216, 1, 16, CellType::U8, "s", 0.1f, 0.0f, &AXIS_TEMP, nullptr, 0, 25.5, false, "Offset 0x4C0."},
+{"After-start duration", "Fuel - start and warm-up", 1216, 1, 16, CellType::U8, "s", 0.1f, 0.0f, &AXIS_TEMP, nullptr, 0, 25.5, false, "Not used while \"After-start by revolutions\" is on. Offset 0x4C0."},
+{"After-start extra fuel", "Fuel - start and warm-up", 2832, 1, 16, CellType::U8, "%", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 0, 255, false, "After-start by revolutions: extra fuel at the start; 0% is neutral. Columns: coolant temperature at the start. Offset 0xB10."},
+{"After-start decay", "Fuel - start and warm-up", 2848, 1, 16, CellType::U8, "%/rev", 0.01f, 0.0f, &AXIS_TEMP, nullptr, 0, 2.55, false, "After-start by revolutions: share of the remaining extra fuel removed per engine revolution. Columns: coolant temperature at the start. Offset 0xB20. ECU accepts 0.01..2.55 %/rev while the switch is on."},
 {"Acceleration multiplier", "Fuel - acceleration", 1881, 6, 8, CellType::U8, "%", 1.0f, 0.0f, &AXIS_ACCEL_RATE_X, &AXIS_ACCEL_RATE_Y, 100, 255, false, "100% is neutral. Columns: TPS rate; rows: throttle position before the change. Offset 0x759. ECU accepts 100..255 %."},
 {"Acceleration RPM modifier", "Fuel - acceleration", 1945, 1, 8, CellType::U8, "%", 1.0f, 0.0f, &AXIS_ACCEL_AMOUNT_RPM, nullptr, 0, 255, false, "Scales only the enrichment above 100%. 100% keeps it all, 0% disables it at this RPM. Offset 0x799."},
 {"Injector dead time", "Injectors", 1344, 1, 8, CellType::U16BE, "us", 1.0f, 0.0f, &AXIS_VOLTAGE, nullptr, 0, 5000, false, "Added after all fuel multipliers; not added when fuel is zero. Columns: battery volts. Offset 0x540."},
 {"Ignition advance", "Ignition", 256, 16, 16, CellType::U8, "deg BTDC", 0.5f, -20.0f, &AXIS_RPM, &AXIS_LOAD, -20, 50, false, "Columns: RPM; rows: MAP. Offset 0x100. ECU accepts -20..50 deg."},
 {"Ignition dwell", "Ignition", 1328, 1, 8, CellType::U16BE, "us", 1.0f, 0.0f, &AXIS_VOLTAGE, nullptr, 500, 6000, false, "Coil charge time. Columns: battery volts. Offset 0x530."},
 {"IAT ignition retard", "Ignition", 1296, 1, 16, CellType::U8, "deg", 0.5f, 0.0f, &AXIS_TEMP, nullptr, 0, 30, false, "Subtracted from advance. Columns: inlet air temperature. Offset 0x510."},
+{"Closed-throttle advance", "Ignition", 2772, 1, 8, CellType::U8, "deg BTDC", 0.5f, -20.0f, &AXIS_CLOSED_IGN_RPM, nullptr, -20, 50, false, "Columns: engine speed minus the idle target table. The idle spark correction is added. Offset 0xAD4. ECU accepts -20..50 deg."},
 {"Idle target", "Idle", 1232, 1, 16, CellType::U16BE, "RPM", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 500, 2500, false, "Offset 0x4D0."},
 {"Idle base position", "Idle", 1264, 1, 16, CellType::U8, "steps", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 0, 220, false, "Offset 0x4F0. ECU accepts 0 up to IAC maximum position."},
 {"Idle start addition", "Idle", 1280, 1, 16, CellType::U8, "steps", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 0, 220, false, "Added while cranking, then decays over the idle start duration. Offset 0x500. ECU accepts 0 up to IAC maximum position."},
 {"Idle spark correction", "Idle", 1568, 1, 8, CellType::U8, "deg", 0.5f, -20.0f, &AXIS_IDLE_IGN_ERR, nullptr, -20, 20, false, "Columns: idle target minus actual RPM. Offset 0x620."},
+{"Narrowband trim ramp", "Closed loop (STFT)", 2800, 1, 8, CellType::U8, "%/s", 0.1f, 0.0f, &AXIS_STFT_RPM, nullptr, 0, 25.5, false, "Slow trim change between switches. Offset 0xAF0. ECU accepts 0.1..25.5 %/s while the switch is on."},
+{"Narrowband trim jump", "Closed loop (STFT)", 2808, 1, 8, CellType::U8, "%", 0.05f, 0.0f, &AXIS_STFT_RPM, nullptr, 0, 12.75, false, "Trim change at an accepted lean/rich switch. Offset 0xAF8."},
+{"Narrowband switch lockout", "Closed loop (STFT)", 2816, 1, 8, CellType::U8, "ms", 10.0f, 0.0f, &AXIS_STFT_RPM, nullptr, 0, 2550, false, "After an accepted switch further switches are ignored for this long; the ramp goes on. Offset 0xB00."},
 {"MAP sensor transfer", "Sensors", 1428, 1, 16, CellType::U16BE, "kPa", 1.0f, 0.0f, &AXIS_MAP_ADC, nullptr, 0, 600, false, "Pressure at evenly spaced ADC counts. Must not decrease. Offset 0x594. ECU accepts 0..600 kPa."},
 {"Coolant thermistor resistance", "Sensors", 1362, 1, 16, CellType::U16BE, "ohm", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 1, 65535, false, "Must decrease as temperature rises. Stopped engine only. Offset 0x552."},
 {"Intake thermistor resistance", "Sensors", 1396, 1, 16, CellType::U16BE, "ohm", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 1, 65535, false, "Must decrease as temperature rises. Stopped engine only. Offset 0x574."},
 {"Boost duty", "Fan, pump, boost and gauge", 768, 16, 16, CellType::U8, "%", 1.0f, 0.0f, &AXIS_RPM, &AXIS_TPS, 0, 100, false, "Columns: RPM; rows: TPS. Offset 0x300."},
 {"Coolant gauge high duty", "Fan, pump, boost and gauge", 1520, 1, 16, CellType::U8, "%", 1.0f, 0.0f, &AXIS_TEMP, nullptr, 0, 100, false, "Offset 0x5F0."},
-{"RPM axis", "Axis breakpoints", 1024, 1, 16, CellType::U16BE, "RPM", 1.0f, 0.0f, &AXIS_FIXED_10, nullptr, 0, 12000, false, "Strictly increasing. Used by: VE, AFR, ignition, boost. Offset 0x400. ECU accepts 0..12000 RPM."},
-{"MAP axis", "Axis breakpoints", 1056, 1, 16, CellType::U16BE, "kPa", 1.0f, 0.0f, &AXIS_FIXED_10, nullptr, 0, 600, false, "Strictly increasing. Used by: speed-density VE, AFR and ignition. Offset 0x420. ECU accepts 0..600 kPa."},
-{"TPS axis", "Axis breakpoints", 1088, 1, 16, CellType::U16BE, "%", 1.0f, 0.0f, &AXIS_FIXED_10, nullptr, 0, 100, false, "Strictly increasing. Used by: Alpha-N VE, AFR and ignition; boost. Offset 0x440. ECU accepts 0..100 %."},
-{"Temperature axis", "Axis breakpoints", 1120, 1, 16, CellType::S16BE, "C", 1.0f, 0.0f, &AXIS_FIXED_10, nullptr, -40, 150, false, "Strictly increasing. Used by: all temperature tables. Offset 0x460. ECU accepts -40..150 C."},
-{"AE TPS-rate axis", "Axis breakpoints", 1856, 1, 8, CellType::U16BE, "%/s", 1.0f, 0.0f, &AXIS_FIXED_11, nullptr, 0, 10000, false, "Strictly increasing. Used by: acceleration multiplier. Offset 0x740. ECU accepts 0..10000 %/s."},
-{"AE previous-TPS axis", "Axis breakpoints", 1872, 1, 6, CellType::U8, "%", 1.0f, 0.0f, &AXIS_FIXED_12, nullptr, 0, 100, false, "Strictly increasing. Used by: acceleration multiplier. Offset 0x750. ECU accepts 0..100 %."},
-{"AE RPM axis", "Axis breakpoints", 1929, 1, 8, CellType::U16BE, "RPM", 1.0f, 0.0f, &AXIS_FIXED_11, nullptr, 0, 12000, false, "Strictly increasing. Used by: acceleration RPM modifier. Offset 0x789. ECU accepts 0..12000 RPM."},
-{"Idle RPM-error axis", "Axis breakpoints", 1552, 1, 8, CellType::S16BE, "RPM", 1.0f, 0.0f, &AXIS_FIXED_11, nullptr, -3000, 3000, false, "Strictly increasing. Used by: idle spark correction. Offset 0x610. ECU accepts -3000..3000 RPM."},
-{"Knock window start", "Knock", 2624, 1, 16, CellType::U8, "deg after reference", 0.75f, 0.0f, &AXIS_FIXED_13, nullptr, 1.5, 60, false, "Stopped engine only. See docs/KNOCK.md for standalone deviations and qualification. Offset 0xA40."},
-{"Knock window length", "Knock", 2640, 1, 16, CellType::U8, "deg", 0.75f, 0.0f, &AXIS_FIXED_13, nullptr, 9.75, 60, false, "Stopped engine only. See docs/KNOCK.md for standalone deviations and qualification. Offset 0xA50."},
-{"Knock detection threshold", "Knock", 2656, 1, 16, CellType::U8, "ratio", 0.0625f, 0.0f, &AXIS_FIXED_13, nullptr, 1, 5, false, "Stopped engine only. See docs/KNOCK.md for standalone deviations and qualification. Offset 0xA60."},
-{"Knock minimum filling", "Knock", 2672, 1, 16, CellType::U8, "%", 0.75f, 0.0f, &AXIS_FIXED_13, nullptr, 0.75, 191.25, false, "Stopped engine only. See docs/KNOCK.md for standalone deviations and qualification. Offset 0xA70."}
+{"RPM axis", "Axis breakpoints", 1024, 1, 16, CellType::U16BE, "RPM", 1.0f, 0.0f, &AXIS_FIXED_12, nullptr, 0, 12000, false, "Strictly increasing. Used by: VE, AFR, ignition, boost. Offset 0x400. ECU accepts 0..12000 RPM."},
+{"MAP axis", "Axis breakpoints", 1056, 1, 16, CellType::U16BE, "kPa", 1.0f, 0.0f, &AXIS_FIXED_12, nullptr, 0, 600, false, "Strictly increasing. Used by: speed-density VE, AFR and ignition. Offset 0x420. ECU accepts 0..600 kPa."},
+{"TPS axis", "Axis breakpoints", 1088, 1, 16, CellType::U16BE, "%", 1.0f, 0.0f, &AXIS_FIXED_12, nullptr, 0, 100, false, "Strictly increasing. Used by: Alpha-N VE, AFR and ignition; boost. Offset 0x440. ECU accepts 0..100 %."},
+{"Temperature axis", "Axis breakpoints", 1120, 1, 16, CellType::S16BE, "C", 1.0f, 0.0f, &AXIS_FIXED_12, nullptr, -40, 150, false, "Strictly increasing. Used by: all temperature tables. Offset 0x460. ECU accepts -40..150 C."},
+{"AE TPS-rate axis", "Axis breakpoints", 1856, 1, 8, CellType::U16BE, "%/s", 1.0f, 0.0f, &AXIS_FIXED_13, nullptr, 0, 10000, false, "Strictly increasing. Used by: acceleration multiplier. Offset 0x740. ECU accepts 0..10000 %/s."},
+{"AE previous-TPS axis", "Axis breakpoints", 1872, 1, 6, CellType::U8, "%", 1.0f, 0.0f, &AXIS_FIXED_14, nullptr, 0, 100, false, "Strictly increasing. Used by: acceleration multiplier. Offset 0x750. ECU accepts 0..100 %."},
+{"AE RPM axis", "Axis breakpoints", 1929, 1, 8, CellType::U16BE, "RPM", 1.0f, 0.0f, &AXIS_FIXED_13, nullptr, 0, 12000, false, "Strictly increasing. Used by: acceleration RPM modifier. Offset 0x789. ECU accepts 0..12000 RPM."},
+{"Idle RPM-error axis", "Axis breakpoints", 1552, 1, 8, CellType::S16BE, "RPM", 1.0f, 0.0f, &AXIS_FIXED_13, nullptr, -3000, 3000, false, "Strictly increasing. Used by: idle spark correction. Offset 0x610. ECU accepts -3000..3000 RPM."},
+{"Closed-throttle RPM axis", "Axis breakpoints", 2756, 1, 8, CellType::S16BE, "RPM", 1.0f, 0.0f, &AXIS_FIXED_13, nullptr, -3000, 12000, false, "Strictly increasing. Used by: closed-throttle advance. Offset 0xAC4. ECU accepts -3000..12000 RPM."},
+{"Narrowband trim RPM axis", "Axis breakpoints", 2784, 1, 8, CellType::U16BE, "RPM", 1.0f, 0.0f, &AXIS_FIXED_13, nullptr, 0, 12000, false, "Strictly increasing. Used by: narrowband trim by engine speed. Offset 0xAE0. ECU accepts 0..12000 RPM."},
+{"Knock window start", "Knock", 2624, 1, 16, CellType::U8, "deg after reference", 0.75f, 0.0f, &AXIS_FIXED_15, nullptr, 1.5, 60, false, "Stopped engine only. See docs/KNOCK.md for standalone deviations and qualification. Offset 0xA40."},
+{"Knock window length", "Knock", 2640, 1, 16, CellType::U8, "deg", 0.75f, 0.0f, &AXIS_FIXED_15, nullptr, 9.75, 60, false, "Stopped engine only. See docs/KNOCK.md for standalone deviations and qualification. Offset 0xA50."},
+{"Knock detection threshold", "Knock", 2656, 1, 16, CellType::U8, "ratio", 0.0625f, 0.0f, &AXIS_FIXED_15, nullptr, 1, 5, false, "Stopped engine only. See docs/KNOCK.md for standalone deviations and qualification. Offset 0xA60."},
+{"Knock minimum filling", "Knock", 2672, 1, 16, CellType::U8, "%", 0.75f, 0.0f, &AXIS_FIXED_15, nullptr, 0.75, 191.25, false, "Stopped engine only. See docs/KNOCK.md for standalone deviations and qualification. Offset 0xA70."}
 };
 const TableDef* ALL_TABLES = tableDefs;
 const int NUM_TABLES = sizeof(tableDefs)/sizeof(TableDef);
 static const ScalarDef scalarDefs[] = {
 {"Stoichiometric AFR", "Fuel", 2322, CellType::U16BE, "AFR", 0.1f, 0.0f, 7, 22, "Offset 0x912. ECU accepts 7.0..22.0 AFR."},
+{"Longest cranking pulse", "Fuel - start and warm-up", 2752, CellType::U8, "ms", 1.0f, 0.0f, 0, 250, "Each injector pulse while cranking may be this long; the injector duty limit still applies. For cold starts below about 15 C. The running engine keeps its 25 ms limit. 0 = 25 ms (firmware 0.0.9 and older behaviour). Live tunable. Offset 0xAC0. ECU accepts 0 or 25..250 ms."},
 {"Acceleration TPS-rate threshold", "Fuel - acceleration", 1878, CellType::U8, "%/s", 1.0f, 0.0f, 0, 255, "Enrichment starts when the TPS rate exceeds this. Offset 0x756. ECU accepts 0..255 %/s."},
 {"Acceleration qualification time", "Fuel - acceleration", 1880, CellType::U8, "ms", 10.0f, -10.0f, 0, 490, "TPS rate must stay above the threshold this long. Offset 0x758. ECU accepts 0..490 ms."},
 {"Acceleration decay", "Fuel - acceleration", 2314, CellType::U16BE, "ms", 1.0f, 0.0f, 10, 5000, "Offset 0x90A. ECU accepts 10..5000 ms."},
@@ -67,6 +78,8 @@ static const ScalarDef scalarDefs[] = {
 {"Injection phase", "Injectors", 2328, CellType::U16BE, "deg", 0.1f, 0.0f, 0, 162, "Only multiples of 6 degrees are accepted. The paired event is 180 degrees later. Offset 0x918. ECU accepts 0..162 deg."},
 {"Cranking advance", "Ignition", 2330, CellType::S16BE, "deg BTDC", 0.1f, 0.0f, -10, 20, "Offset 0x91A. ECU accepts -10..20 deg BTDC."},
 {"Cranking dwell limit", "Ignition", 2422, CellType::U16BE, "us", 1.0f, 0.0f, 0, 4000, "Maximum coil dwell until the engine runs. Charge start is angle-based on a cranking tooth period that stretches on compression, so dwell x 1.5 must stay under the 6.5 ms coil watchdog. 0 = 3500 us. Firmware 0.0.8 or later; live tunable. Offset 0x976. ECU accepts 0 or 1000..4000 us."},
+{"Closed-throttle minimum advance", "Ignition", 2753, CellType::U8, "deg BTDC", 0.5f, -20.0f, -20, 50, "Lowest advance the idle spark correction may reach with the closed-throttle table. OEM is about -10. Live tunable. Offset 0xAC1. ECU accepts -20..50 deg BTDC."},
+{"Closed-throttle advance fade", "Ignition", 2754, CellType::U8, "s", 0.01f, 0.0f, 0, 2.55, "Time to change over between the main and the closed-throttle table when the throttle closes or opens. 0 = at once. Live tunable. Offset 0xAC2. ECU accepts 0..2.55 s."},
 {"Trigger reference offset", "Ignition", 1541, CellType::U16BE, "deg", 0.1f, 0.0f, 0, 359.9, "Crank angle between the trigger reference and TDC cylinder 1. Verify with a timing light. Offset 0x605. ECU accepts 0..359.9 deg."},
 {"Hard rev limit", "Rev limit and fuel cut", 1499, CellType::U16BE, "RPM", 1.0f, 0.0f, 1500, 10000, "Cut starts here and holds until RPM falls to the recovery RPM. Offset 0x5DB. ECU accepts 1500..10000 RPM."},
 {"Rev-limit recovery", "Rev limit and fuel cut", 1501, CellType::U16BE, "RPM", 1.0f, 0.0f, 1000, 9999, "Must be below the hard rev limit. Offset 0x5DD. ECU accepts 1000..9999 RPM."},
@@ -74,6 +87,9 @@ static const ScalarDef scalarDefs[] = {
 {"Soft-cut maximum", "Rev limit and fuel cut", 1975, CellType::U8, "%", 1.0f, 0.0f, 0, 100, "Cut fraction reached at the hard rev limit; rises linearly from 0 at the start RPM. Offset 0x7B7. ECU accepts 0..100 %."},
 {"Overrun entry RPM", "Rev limit and fuel cut", 1513, CellType::U16BE, "RPM", 1.0f, 0.0f, 0, 10000, "Offset 0x5E9. ECU accepts 0..10000 RPM."},
 {"Overrun exit margin", "Rev limit and fuel cut", 2366, CellType::U16BE, "RPM", 1.0f, 0.0f, 0, 2000, "Resume fuel at idle target plus this margin. 0 keeps the legacy 200 RPM margin. Firmware 0.0.2 or later; live tunable. Offset 0x93E. ECU accepts 0..2000 RPM."},
+{"Overrun early end lead time", "Rev limit and fuel cut", 2424, CellType::U8, "s", 0.01f, 0.0f, 0, 2, "Ends the overrun cut when the engine would reach the fuel return speed within this time at the measured fall rate, and keeps it off until the throttle opens or the return speed is reached. 0 = off. Start at 0.5 s. Live tunable. Offset 0x978. ECU accepts 0..2 s."},
+{"Overrun fuel return boost", "Rev limit and fuel cut", 2425, CellType::U8, "%", 1.0f, 0.0f, 0, 200, "Fuel multiplier when the overrun cut ends, decaying to neutral over the boost cycles. 0 = off. OEM closed-throttle value is about 120%. Live tunable. Offset 0x979. ECU accepts 0 or 101..200 %."},
+{"Overrun fuel return boost cycles", "Rev limit and fuel cut", 2426, CellType::U8, "cycles", 1.0f, 0.0f, 0, 64, "Engine cycles (two revolutions) over which the boost decays. Must be at least 1 when the boost is on. OEM is about 12. Live tunable. Offset 0x97A. ECU accepts 0..64 cycles."},
 {"Overrun minimum coolant", "Rev limit and fuel cut", 2421, CellType::U8, "C", 1.0f, 0.0f, 0, 150, "Overrun fuel cut only at or above this coolant temperature. 0 = 60 C (firmware 0.0.7 and older behaviour). Firmware 0.0.8 or later; live tunable. Offset 0x975. ECU accepts 0..150 C."},
 {"Overrun delay", "Rev limit and fuel cut", 1539, CellType::U8, "s", 0.1f, 0.0f, 0, 25.5, "Continuous eligibility before fuel cut. New basemap default 0.1 s; 0 means immediate. Offset 0x603. ECU accepts 0..25.5 s."},
 {"Overboost cut MAP", "Rev limit and fuel cut", 2318, CellType::U16BE, "kPa", 1.0f, 0.0f, 100, 600, "Fuel and spark are cut above this MAP. Boost control also stops here. Offset 0x90E. ECU accepts 100..600 kPa."},
@@ -90,14 +106,18 @@ static const ScalarDef scalarDefs[] = {
 {"Anti-lag VE", "Launch and anti-lag", 1977, CellType::U8, "VE %", 1.0f, 0.0f, 0, 255, "Replaces running VE during anti-lag. Offset 0x7B9. ECU accepts 1..255 % when Anti-lag is on."},
 {"Idle spark correction RPM limit", "Idle", 2414, CellType::U16BE, "RPM", 1.0f, 0.0f, 0, 3000, "Idle spark correction applies only up to idle target plus this margin, so coasting above idle keeps normal advance. 0 = no limit (firmware 0.0.6 and older behaviour). Firmware 0.0.7 or later; live tunable. Offset 0x96E. ECU accepts 0..3000 RPM."},
 {"Idle feedback RPM window", "Idle", 2416, CellType::U16BE, "RPM", 1.0f, 0.0f, 0, 3000, "Idle feedback runs only below idle target plus this margin; above it the valve holds base position and closes slowly (dashpot), with or without overrun cut. 0 = no limit (firmware 0.0.7 behaviour). Firmware 0.0.8 or later; live tunable. Offset 0x970. ECU accepts 0..3000 RPM."},
+{"Idle target decay time", "Idle", 2427, CellType::U8, "s", 0.01f, 0.0f, 0, 2, "Idle feedback starts its target at the engine speed and decays to the idle target table with this time constant, so coasting down does not kick the valve shut and an engine falling faster than the target gets more air and advance. 0 = table target from the start. OEM behaviour is about 0.5 s. Live tunable. Offset 0x97B. ECU accepts 0..2 s."},
 {"Idle spark retard limit while falling", "Idle", 2420, CellType::U8, "deg", 0.5f, 0.0f, 0, 20, "While RPM is falling (more than 200 rpm/s), idle spark correction retards at most this much. 0 = no limit. Firmware 0.0.8 or later; live tunable. Offset 0x974. ECU accepts 0..20 deg."},
 {"Idle start duration", "Idle", 1518, CellType::U8, "s", 0.1f, 0.0f, 0, 25.5, "Offset 0x5EE. ECU accepts 0..25.5 s."},
 {"Closed throttle threshold", "Idle", 1510, CellType::U8, "%", 1.0f, 0.0f, 0, 20, "Shared idle and overrun threshold, inclusive and without debounce. Invalid TPS disables both. Offset 0x5E6. ECU accepts 0..20 %."},
 {"Idle RPM deadband", "Idle", 1540, CellType::U8, "RPM", 1.0f, 0.0f, 0, 255, "Offset 0x604. ECU accepts 0..255 RPM."},
 {"Idle proportional gain", "Idle", 1584, CellType::U16BE, "steps/RPM", 0.0001f, 0.0f, 0, 1, "Offset 0x630. ECU accepts 0..1 steps/RPM."},
 {"Idle integral gain", "Idle", 1586, CellType::U16BE, "steps/(RPM*s)", 1e-05f, 0.0f, 0, 0.1, "Offset 0x632. ECU accepts 0..0.1 steps/(RPM*s)."},
+{"Idle closing gain", "Idle", 2750, CellType::U16BE, "steps/(RPM*s)", 1e-05f, 0.0f, 0, 0.3, "Replaces the idle integral gain while RPM is above target by more than \"Idle closing gain threshold\". OEM closes about twice as fast as it opens. 0 = same gain. Live tunable. Offset 0xABE. ECU accepts 0..0.3 steps/(RPM*s)."},
+{"Idle closing gain threshold", "Idle", 2749, CellType::U8, "RPM", 1.0f, 0.0f, 0, 255, "Speed above target from which the idle closing gain applies. Offset 0xABD. ECU accepts 0..255 RPM."},
 {"Idle step interval", "Idle", 2340, CellType::U16BE, "ms", 1.0f, 0.0f, 20, 1000, "Used by idle control mode 0. Offset 0x924. ECU accepts 20..1000 ms."},
 {"IAC maximum position", "Idle", 2320, CellType::U16BE, "steps", 1.0f, 0.0f, 1, 220, "Offset 0x910. ECU accepts 1..220 steps."},
+{"IAC minimum position", "Idle", 2748, CellType::U8, "steps", 1.0f, 0.0f, 0, 219, "Lowest commanded position, also while coasting; homing still reaches 0. OEM is 5. Live tunable. Offset 0xABC. ECU accepts 0 up to below IAC maximum position."},
 {"IAC home timeout", "Idle", 2332, CellType::U16BE, "ms", 1.0f, 0.0f, 3000, 10000, "Offset 0x91C. ECU accepts 3000..10000 ms."},
 {"IAC homing steps", "Idle", 2364, CellType::U16BE, "steps", 1.0f, 0.0f, 0, 800, "Closing steps driven at key-on to find the end stop; that point becomes position 0. 0 = 250 steps. Steps x 12 ms must fit in the IAC home timeout. Stopped engine only. Offset 0x93C. ECU accepts 0, or from IAC maximum position up to 800 steps."},
 {"Fan idle feedforward", "Idle", 2240, CellType::U8, "steps", 1.0f, 0.0f, 0, 255, "Extra IAC steps while the fan runs. 0 disables the fan preload. Offset 0x8C0. ECU accepts 0..255 steps."},
@@ -114,6 +134,9 @@ static const ScalarDef scalarDefs[] = {
 {"Narrowband rich threshold", "Closed loop (STFT)", 2244, CellType::U8, "mV", 5.0f, 0.0f, 5, 1000, "Above this the mixture is rich. Offset 0x8C4. ECU accepts 5..1000 mV."},
 {"Narrowband minimum target AFR", "Closed loop (STFT)", 2248, CellType::U8, "AFR", 0.1f, 0.0f, 0, 25.5, "Narrowband trim only runs while target AFR is inside this window. Offset 0x8C8. ECU accepts 0..25.5 AFR."},
 {"Narrowband maximum target AFR", "Closed loop (STFT)", 2249, CellType::U8, "AFR", 0.1f, 0.0f, 0, 25.5, "Offset 0x8C9. ECU accepts 0..25.5 AFR."},
+{"Narrowband sensor drop time", "Closed loop (STFT)", 2745, CellType::U8, "s", 0.1f, 0.0f, 0, 25.5, "Trim runs only with a sensor that has shown a signal outside the silent window for 0.2 s since the start. A signal that then stays inside the window this long counts as lost: trim goes to neutral. 0 = no check, a cold or dead sensor drives the trim to its limit (firmware 0.0.9 and older behaviour). Live tunable. Offset 0xAB9. ECU accepts 0..25.5 s."},
+{"Narrowband silent window, low", "Closed loop (STFT)", 2746, CellType::U8, "mV", 5.0f, 0.0f, 0, 1000, "Lower edge of the window around the voltage of a cold or disconnected sensor. Offset 0xABA. ECU accepts 50 mV up to below the high edge while the check is on."},
+{"Narrowband silent window, high", "Closed loop (STFT)", 2747, CellType::U8, "mV", 5.0f, 0.0f, 0, 1000, "Upper edge of the window around the voltage of a cold or disconnected sensor. Offset 0xABB. ECU accepts up to 1000 mV while the check is on."},
 {"Wideband trim gain", "Closed loop (STFT)", 2316, CellType::U16BE, "1/s", 0.001f, 0.0f, 0, 2, "Trim change per second for a 100% relative AFR error. Offset 0x90C. ECU accepts 0..2 1/s."},
 {"Wideband AFR deadband", "Closed loop (STFT)", 2241, CellType::U8, "AFR", 0.1f, 0.0f, 0, 25.5, "Offset 0x8C1. ECU accepts 0..25.5 AFR."},
 {"Wideband maximum trim step", "Closed loop (STFT)", 2253, CellType::U8, "%", 0.78125f, 0.0f, 0, 199, "Largest change per update. 0 means unlimited. Offset 0x8CD. ECU accepts 0..199 %."},
@@ -179,6 +202,8 @@ const int NUM_SCALARS = sizeof(scalarDefs)/sizeof(ScalarDef);
 static const FlagDef flagDefs[] = {
 {"Use target AFR in fuel calculation", "Fuel", 2256, 1, "Off", "On", "On: fuel is scaled by stoichiometric AFR / target AFR. Off: target AFR only feeds closed loop. Offset 0x8D0. Bit mask 0x01."},
 {"Alpha-N fueling (TPS load axis)", "Fuel", 1492, 1, "Off", "On", "On: TPS is the load axis and MAP is not used for fuel. Stopped engine only. Offset 0x5D4. Bit mask 0x01."},
+{"After-start by revolutions", "Fuel - start and warm-up", 2744, 1, "Off", "On", "On: extra fuel after the start comes from \"After-start extra fuel\" and falls by a fixed share per engine revolution, both chosen by the coolant temperature at the start, as in the OEM ECU. Short-term fuel trim then does not wait for it to end. Off: after-start multiplier and duration. Switched on while the engine runs it acts from the next start. Offset 0xAB8. Bit mask 0x01."},
+{"Closed-throttle ignition table", "Ignition", 2744, 2, "Off", "On", "On: while the throttle is closed and the engine runs, \"Closed-throttle advance\" plus the idle spark correction replaces the main table, never above it. Off: main table plus idle spark correction. Offset 0xAB8. Bit mask 0x02."},
 {"Use CC9 dwell feedback", "Ignition", 2362, 1, "Off", "On", "Enable only with a qualified CC9 input. Missing or invalid feedback falls back to calibrated dwell. Stopped engine only. Offset 0x93A. Bit mask 0x01."},
 {"Soft rev cut", "Rev limit and fuel cut", 1972, 1, "Off", "On", "Progressive cut from the soft-cut start RPM up to the hard rev limit. Offset 0x7B4. Bit mask 0x01."},
 {"Overrun fuel cut", "Rev limit and fuel cut", 1492, 2, "Off", "On", "Cuts fuel on closed throttle above the entry RPM and idle target plus exit margin, with valid TPS and coolant at least the overrun minimum coolant (60 C by default). No MAP gate. Offset 0x5D4. Bit mask 0x02."},
@@ -187,6 +212,7 @@ static const FlagDef flagDefs[] = {
 {"Anti-lag", "Launch and anti-lag", 1972, 64, "Off", "On", "One-shot per arm, while launch is active. Requires launch control and anti-lag settings below. Offset 0x7B4. Bit mask 0x40."},
 {"Anti-lag cuts spark instead of fuel", "Launch and anti-lag", 1972, 128, "Off", "On", "Converts launch cuts to spark-only during anti-lag. Requires Anti-lag. Offset 0x7B4. Bit mask 0x80."},
 {"Short-term fuel trim", "Closed loop (STFT)", 1492, 32, "Off", "On", "Closed-loop correction using the oxygen sensor. Offset 0x5D4. Bit mask 0x20."},
+{"Narrowband trim by engine speed", "Closed loop (STFT)", 2744, 4, "Off", "On", "On: at each lean/rich switch the trim jumps once and then ramps slowly the same way, by the three tables below, as in the OEM ECU. Off: narrowband trim step every update interval. Not used with a wideband. Use with the sensor drop time. Offset 0xAB8. Bit mask 0x04."},
 {"Wideband signal qualification", "Oxygen sensor and wideband", 2342, 1, "Off", "On", "Trim uses the wideband only after warm-up and continuous in-range samples. Offset 0x926. Bit mask 0x01."},
 {"Upstream heater relay fitted", "Oxygen sensor and wideband", 2326, 1, "Off", "On", "The upstream heater output powers the heater (or wideband controller). Offset 0x916. Bit mask 0x01."},
 {"Downstream heater relay fitted", "Oxygen sensor and wideband", 2326, 2, "Off", "On", "Offset 0x916. Bit mask 0x02."},
@@ -195,7 +221,7 @@ static const FlagDef flagDefs[] = {
 {"P0110/P0111/P0112/P0113 Intake air temperature sensor", "DTC switches", 2379, 8, "Off", "On", "Event 0x5B. On: the monitor can set this DTC. Off: it is never raised, and an active one is recovered. Stopped engine only. Offset 0x94B. Bit mask 0x08."},
 {"P0115/P0116/P0117/P0118 Coolant temperature sensor", "DTC switches", 2380, 2, "Off", "On", "Event 0x61. On: the monitor can set this DTC. Off: it is never raised, and an active one is recovered. Stopped engine only. Offset 0x94C. Bit mask 0x02."},
 {"P0120/P0121/P0122/P0123 Throttle position sensor", "DTC switches", 2371, 8, "Off", "On", "Event 0x1B. On: the monitor can set this DTC. Off: it is never raised, and an active one is recovered. Stopped engine only. Offset 0x943. Bit mask 0x08."},
-{"P0130 Upstream O2 sensor circuit (narrowband only)", "DTC switches", 2373, 32, "Off", "On", "No switching during the activity window, or invalid signal. Event 0x2D. On: the monitor can set this DTC. Off: it is never raised, and an active one is recovered. Stopped engine only. Offset 0x945. Bit mask 0x20."},
+{"P0130 Upstream O2 sensor circuit (narrowband only)", "DTC switches", 2373, 32, "Off", "On", "No switching during the activity window while the target AFR is stoichiometric and trim is allowed, or invalid signal. Event 0x2D. On: the monitor can set this DTC. Off: it is never raised, and an active one is recovered. Stopped engine only. Offset 0x945. Bit mask 0x20."},
 {"P0130/P0131/P0132/P0134 Upstream O2 sensor signal (narrowband only)", "DTC switches", 2376, 32, "Off", "On", "Event 0x45. On: the monitor can set this DTC. Off: it is never raised, and an active one is recovered. Stopped engine only. Offset 0x948. Bit mask 0x20."},
 {"P0133 Upstream O2 slow response, lean to rich (narrowband only)", "DTC switches", 2375, 128, "Off", "On", "Event 0x3F. On: the monitor can set this DTC. Off: it is never raised, and an active one is recovered. Stopped engine only. Offset 0x947. Bit mask 0x80."},
 {"P0133 Upstream O2 slow response, rich to lean (narrowband only)", "DTC switches", 2376, 1, "Off", "On", "Event 0x40. On: the monitor can set this DTC. Off: it is never raised, and an active one is recovered. Stopped engine only. Offset 0x948. Bit mask 0x01."},
@@ -322,6 +348,13 @@ const Dependency DEPENDENCIES[] = {
 {2356, 1492, 4, 4, "Enable launch control"},
 {2358, 1972, 64, 64, "Enable anti-lag"},
 {2360, 1972, 64, 64, "Enable anti-lag"},
-{2361, 1972, 64, 64, "Enable anti-lag"}
+{2361, 1972, 64, 64, "Enable anti-lag"},
+{2744, 1492, 32, 32, "Enable closed-loop fuel trim"},
+{2745, 1492, 32, 32, "Enable closed-loop fuel trim"},
+{2746, 1492, 32, 32, "Enable closed-loop fuel trim"},
+{2747, 1492, 32, 32, "Enable closed-loop fuel trim"},
+{2800, 1492, 32, 32, "Enable closed-loop fuel trim"},
+{2808, 1492, 32, 32, "Enable closed-loop fuel trim"},
+{2816, 1492, 32, 32, "Enable closed-loop fuel trim"}
 };
 const int NUM_DEPENDENCIES = sizeof(DEPENDENCIES)/sizeof(Dependency);
