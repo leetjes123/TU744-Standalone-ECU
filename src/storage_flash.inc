@@ -62,7 +62,7 @@ void storage_poll(u32 now) {
     case 1:
         /* Finish the save-accepted reply before masking UART interrupts for
            erase. Status requests during erase may need a read-only retry. */
-        if (ecu.protocol.tx_position < ecu.protocol.tx_length || !hal_uart_ready()) return;
+        if (ecu.protocol.tx_length || !hal_uart_ready()) return;
         if (!hal_cal_erase(s->slot)) goto failed;
         s->phase = 2;
         break;

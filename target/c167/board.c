@@ -41,8 +41,10 @@ volatile u16 capture_high;
 volatile u8 t1_wrap_seen;
 static volatile u8 gauge_duty, boost_duty, gauge_phase, adc_phase;
 #define ADC_SCAN_MS 5U
-static volatile u8 echo_pending, echo_byte;
-static volatile u32 echo_deadline;
+/* Transmit interrupts still to come for the current block, 0 = line idle. */
+static volatile u8 tx_busy;
+static u32 tx_deadline;
+static u8 rx_tail;
 static u32 tick_capture;
 static u16 tick_fraction;
 static u8 tick_seeded;
@@ -100,23 +102,59 @@ void hal_watchdog_service(void) {
     WDTCON = 0x8001;
     __asm {SRVWDT}
 }
-void hal_uart_send(u8 byte) {
+/* K-line on ASC0. PEC channel 6 stores received bytes and channel 7 feeds the
+   transmitter, both at level 15: one stolen bus cycle per byte, no code, and
+   no interrupt handler can delay them into an overrun. (The stock ROM uses
+   channel 6 for reception too.) Everything they touch is in segment 0. */
+/* PECC: bit 8 = byte, bit 9 = destination + 1, bit 10 = source + 1. */
+#define UART_RX_PEC (0x0300U | UART_RX_RING) /* byte, destination + 1 */
+#define UART_TX_PEC 0x0500U                  /* byte, source + 1 */
+static u32 uart_clock(void) {
     u16 lock = hal_lock();
-    echo_byte = byte;
-    echo_pending = 1;
-    echo_deadline = ecu.milliseconds + 3;
-    S0TIR = 0;
-    S0TBUF = byte;
+    u32 now = ecu.milliseconds;
     hal_unlock(lock);
+    return now;
+}
+void hal_uart_write(u8 SYSTEM_RAM *bytes, u16 count) {
+    if (!count || count > HAL_UART_BLOCK)
+        return;
+    /* A bit time is (S0BG + 1) * 1.6 us. The deadline only matters if a
+       transmit interrupt is ever lost. */
+    tx_deadline = uart_clock() + 5U + count * (S0BG + 1U) / 60U;
+    S0REN = 0;
+    S0TIC = 0;
+    SRCP7 = (u16)bytes + 1U;
+    DSTP7 = 0xFEB0U; /* S0TBUF */
+    PECC7 = UART_TX_PEC | (count - 1U);
+    tx_busy = count > 1U ? 2U : 1U;
+    S0TIC = IRQ(15, 3);
+    S0TBUF = *bytes;
 }
 u8 hal_uart_ready(void) {
-    u16 lock = hal_lock();
-    u8 ready;
-    if (echo_pending && (s32)(ecu.milliseconds - echo_deadline) >= 0)
-        echo_pending = 0;
-    ready = (u8)(S0TIR && !echo_pending);
-    hal_unlock(lock);
-    return ready;
+    if (tx_busy && (s32)(uart_clock() - tx_deadline) >= 0) {
+        S0TIC = 0;
+        tx_busy = 0;
+        S0REN = 1;
+    }
+    return (u8)!tx_busy;
+}
+static void uart_receive_arm(void) {
+    DSTP6 = (u16)fast_ram.rx;
+    PECC6 = UART_RX_PEC;
+}
+void hal_uart_drain(void) {
+    u16 at = (u16)(DSTP6 - (u16)fast_ram.rx);
+    if (at >= UART_RX_RING)
+        at = 0; /* full lap; receive_isr is about to rewind the pointer */
+    while (rx_tail != (u8)at) {
+        protocol_receive(fast_ram.rx[rx_tail]);
+        rx_tail = (u8)((rx_tail + 1U) & (UART_RX_RING - 1U));
+    }
+}
+void hal_uart_rate(u8 reload) {
+    S0R = 0;
+    S0BG = reload;
+    S0R = 1;
 }
 /* CC195 band-pass code BF3..BF0 for a nominal kHz value: OEM sub_493DC,
    jump table file 0x122A0. 11, 13, 15 and out-of-range values give 0. */
@@ -258,12 +296,12 @@ void board_init(void) {
     SSCEIC = 0;
     S0BG = 0x1F;
     S0CON = 0x8011;
-    /* Above the crank worker and the tick: ASC0 holds one received byte
-       (0.5 ms at this baud rate) and a 30-tooth block takes ~1 ms of XP1 at
-       10,000 rpm. The wire limits this to one short interrupt per 0.5 ms. */
-    S0RIC = IRQ(11, 0);
+    tx_busy = 0;
+    rx_tail = 0;
+    SRCP6 = 0xFEB2U; /* S0RBUF */
+    uart_receive_arm();
+    S0RIC = IRQ(15, 2);
     S0TIC = 0;
-    S0TIR = 1;
     WDTCON = 0x0001;
     __asm {SRVWDT}
 }
@@ -362,15 +400,17 @@ void vss_isr(void) interrupt 0x1E {
     ecu.vss_edge_stamp = ecu.milliseconds;
     hal_unlock(lock);
 }
+/* PEC channel 6 has filled the receive ring: start the next lap. */
 void receive_isr(void) interrupt 0x2B {
-    u8 byte = (u8)S0RBUF;
-    if (echo_pending && byte == echo_byte) {
-        echo_pending = 0;
-        protocol_tx_continue();
-        return;
+    uart_receive_arm();
+}
+/* Twice per block: when channel 7 has loaded the last byte, and when that
+   byte has left. Only then may the receiver listen again. */
+void transmit_isr(void) interrupt 0x2A {
+    if (--tx_busy == 0) {
+        S0TIE = 0;
+        S0REN = 1;
     }
-    echo_pending = 0;
-    protocol_receive(byte);
 }
 void gauge_isr(void) interrupt 0x25 {
     PIN_GAUGE = 1;

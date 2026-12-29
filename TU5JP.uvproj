@@ -504,6 +504,11 @@
               <FilePath>.\src\storage.c</FilePath>
             </File>
             <File>
+              <FileName>stream.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\src\stream.c</FilePath>
+            </File>
+            <File>
               <FileName>vehicle.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\src\vehicle.c</FilePath>

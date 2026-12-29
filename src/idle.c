@@ -4,7 +4,7 @@ void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
     u16 base, start, duration, minimum, maximum, fan_steps, spark_rpm, limit, gain;
     u32 age;
     u8 mode, ix, close_to_target;
-    s32 error, p, change, output;
+    s32 error, spark_error, p, change, output;
     u16 fraction;
     s32 table_q8;
     u32 diff, step, tau;
@@ -65,8 +65,14 @@ void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
         s->idle_decay_q8 = 0;
     }
     error = (s->idle_decay_q8 ? s->idle_decay_q8 / 256L : (s32)s->idle_target) - r->rpm;
+    /* Spark acts on the half-turn speed. A stock-strength correction on the
+       full-turn speed comes so late that it drives the idle hunt it should
+       damp. The valve is slow and keeps the steadier full-turn speed. */
+    spark_error = error + r->rpm - (s32)rotation_half_rpm(r);
     if (error > -(s32)c[0x604] && error < (s32)c[0x604])
         error = 0;
+    if (spark_error > -(s32)c[0x604] && spark_error < (s32)c[0x604])
+        spark_error = 0;
     /* Steps mode moves only by the interval step; the hidden PI gains stay inert. */
     p = c[0x5D8] == 0U ? 0L : error * get16(c + 0x630) / 10000L;
     if (mode == IDLE_FEEDBACK && s->idle_mode != mode) {
@@ -93,7 +99,7 @@ void idle_update(u32 now, u16 dt, const Rotation *r, const u8 *c) {
         /* Coasting well above idle keeps its normal advance. */
         spark_rpm = get16(c + CAL_IDLE_SPARK_RPM);
         if (!spark_rpm || (s32)r->rpm <= (s32)s->idle_target + spark_rpm) {
-            fraction = axis_fraction(c + 0x610, 8, (s16)error, 1, &ix);
+            fraction = axis_fraction(c + 0x610, 8, (s16)clamp32(spark_error, -30000L, 30000L), 1, &ix);
             s->idle_spark10 =
                 (s16)((s32)lerp(c[0x620 + ix], c[0x621 + ix], fraction) * 5L - 200L);
             /* RPM already falling: limit retard so it does not drive an

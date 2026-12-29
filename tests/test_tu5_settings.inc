@@ -258,6 +258,54 @@ static void test_closed_spark(void) {
     s->mode = ENGINE_CRANKING; now += 10UL; fuel_plan(now, &ecu.rotation, c, &p);
     CHECK(p.advance10 == (s16)get16(c + CAL_CRANK_ADV) && !s->closed_spark);
 }
+/* Idle spark follows the half-turn speed, the valve the full-turn speed. */
+static void test_half_turn_spark(void) {
+    extern unsigned fake_plans;
+    Controls *s = &ecu.control;
+    Rotation r;
+    EnginePlan p;
+    u8 *c;
+    s16 slow, fast;
+    s32 integral;
+    u16 target;
+    unsigned plans;
+    idle_dfco_setup(); c = ecu.cal.bytes[0];
+    c[0x5D4] = 0; put16(c + 0x630, 0); put16(c + 0x632, 6000); c[0x604] = 5;
+    c[CAL_IDLE_TARGET_TAU] = 0;
+    (void)idle_dfco_pass(1000, 1000); target = s->idle_target;
+    (void)idle_dfco_pass(1010, (u16)(target + 100)); slow = s->idle_spark10;
+    (void)idle_dfco_pass(1020, (u16)(target - 100)); fast = s->idle_spark10;
+    CHECK(slow < 0 && fast > 0);
+    /* Full turn 100 rpm above target, last half turn already 100 below. */
+    ecu.rotation.half = (u16)(18750000UL / (u16)(target - 100)); ecu.rotation.half_epoch = ecu.rotation.epoch;
+    CHECK(rotation_half_rpm(&ecu.rotation) == target - 100);
+    integral = s->idle_integral;
+    (void)idle_dfco_pass(1030, (u16)(target + 100));
+    CHECK(s->idle_spark10 == fast && s->idle_integral < integral);
+    /* On target for the spark only: the valve still closes. */
+    ecu.rotation.half = (u16)(18750000UL / target);
+    integral = s->idle_integral; (void)idle_dfco_pass(1040, (u16)(target + 100));
+    CHECK(s->idle_spark10 > slow && s->idle_spark10 < fast && s->idle_integral < integral);
+    /* A half turn from before a sync loss, or none: full-turn speed. */
+    ecu.rotation.half = (u16)(18750000UL / (u16)(target - 100)); ecu.rotation.half_epoch = (u16)(ecu.rotation.epoch - 1U);
+    (void)idle_dfco_pass(1050, (u16)(target + 100)); CHECK(s->idle_spark10 == slow);
+    ecu.rotation.half = 0; ecu.rotation.half_epoch = ecu.rotation.epoch;
+    (void)idle_dfco_pass(1060, (u16)(target + 100)); CHECK(s->idle_spark10 == slow);
+
+    /* The closed-throttle table too, but not the main map. */
+    c = tu5_setup(); c[0x5D4] = 0; memset(c + 0x100, 100, 256); memset(c + 0x510, 0, 16);
+    memset(&p, 0, sizeof(p)); p.rpm = 1000; ecu.rotation.rpm = 1000;
+    s->idle_target = 1000; s->idle_spark10 = 0; s->throttle_closed = 1;
+    c[CAL_CLOSED_SPARK_MIN] = 20; c[CAL_CLOSED_SPARK_FADE] = 0; c[CAL_CLOSED_SPARK + 1] = 50;
+    ecu.rotation.half = 17045U; ecu.rotation.half_epoch = ecu.rotation.epoch; /* 1100 rpm */
+    fuel_plan(1000, &ecu.rotation, c, &p); CHECK(p.advance10 == 300 && s->cell_rpm_fraction == 0);
+    c[CAL_TU5] = CTL_CLOSED_SPARK;
+    fuel_plan(1010, &ecu.rotation, c, &p); CHECK(p.advance10 == 75);
+
+    /* Every control pass hands its plan to the ignition timer. */
+    setup(); memset(&r, 0, sizeof(r)); plans = fake_plans;
+    controls_update(1000, &r); CHECK(fake_plans == plans + 1U);
+}
 static void test_idle_valve_limits(void) {
     u8 *c;
     u32 now = 1000;

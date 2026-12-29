@@ -558,26 +558,36 @@ static void start_install(u8 ch, u16 value, u8 timed, u8 fraction, u16 correctio
    boundary's critical path): dwell per coil and the ROM advance byte. The
    foreground republishes the plan every 10 ms; the ROM likewise computes
    advance in a separate task. */
+/* Fire position from the tune: trigger10 - advance10 (0.1 deg) after the
+   first tooth past the gap, which is 8 counts before the tooth-1 boundary.
+   The ROM places TDC at 0x90 counts, so advance = 152 - position. */
+static s16 plan_advance(void) SHARED {
+    s16 position = (s16)(ecu.authority.plan.trigger10 - ecu.authority.plan.advance10); /* |x| < 8192 */
+    position = (s16)((position * 4 + (position >= 0 ? 15 : -15)) / 30);
+    return (s16)(152 - position);
+}
 static void oem_prepare(void) {
     u16 unit = (u16)(ecu.rotation.normal >> 3);
-    s16 position;
     if (!unit) return;
     next_dwell[0] = dwell_ticks(0, unit); next_dwell[1] = dwell_ticks(1, unit);
-    /* Fire position from the tune: trigger10 - advance10 (0.1 deg) after the
-       first tooth past the gap, which is 8 counts before the tooth-1 boundary.
-       The ROM places TDC at 0x90 counts, so advance = 152 - position. */
-    position = (s16)(ecu.authority.plan.trigger10 - ecu.authority.plan.advance10); /* |x| < 8192 */
-    position = (s16)((position * 4 + (position >= 0 ? 15 : -15)) / 30);
-    position = (s16)(152 - position);
-    next_advance = position; /* Apply global retard before the final clamp. */
+    next_advance = plan_advance(); /* Apply global retard before the final clamp. */
     oem_prepared = 1;
+}
+/* Foreground, after each publication. The block decode runs after the segment
+   pass of its boundary: prepared only there, a new advance waited for the
+   boundary after the next one, half a turn late. The lock keeps an older
+   value from replacing one that the decode prepared meanwhile. */
+void hal_plan_published(void) {
+    u16 lock = hal_lock();
+    next_advance = plan_advance();
+    hal_unlock(lock);
 }
 /* One ROM segment pass at a boundary capture (tooth 1 or 31), before the
    block is decoded. Inputs are converted to the ROM's units: 0.75-degree
    counts, TDC 144 counts after the boundary, T1 ticks. */
 void board_ignition_segment(u8 tooth, u32 stamp, u16 counter, u16 interval) {
     u32 now, period;
-    u16 lock, unit;
+    u16 lock, unit, epoch = ecu.rotation.epoch;
     u8 ch, valid, i;
     if (ecu.rotation.state != ROT_VALID || ecu.authority.inhibits) { oem_boundary_seen = 0; return; }
     now = hal_capture_clock();
@@ -603,6 +613,10 @@ void board_ignition_segment(u8 tooth, u32 stamp, u16 counter, u16 interval) {
     oem.f8d1 = oem.f829 = (u8)(tooth == 1U ? 0U : 1U);
     oem.f8d2 = 3;
     oem.fd6a = (u16)(tooth == 31U ? 0x0008U : 0U);       /* FD6A.3: gap segment starts */
+    /* Half-turn speed for the foreground, like F8AE. The epoch read on entry
+       rejects it if sync was lost meanwhile. */
+    ecu.rotation.half = (u16)(valid && period < 131072UL ? period >> 1 : 0UL);
+    ecu.rotation.half_epoch = epoch;
     /* Before a measured segment the ROM's time base is the last tooth (9500 < 3);
        its segment period is still defined. Estimate it as 30 tooth periods. */
     oem.r9500 = (u8)(valid ? 5U : 0U);

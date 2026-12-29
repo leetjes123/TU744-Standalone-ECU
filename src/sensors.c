@@ -66,6 +66,18 @@ static s16 ntc(u16 raw, const u8 *c, u16 at) {
     }
     return (s16)get16(c + 0x47E);
 }
+/* A temperature moves once in many control passes. The conversion depends on
+   the reading and the calibration only, so keep the result until one changes. */
+static s16 temperature(u8 i, u16 raw, const u8 *c, u16 at) {
+    Sensors *s = &ecu.sensors;
+    if (!s->ntc_seen[i] || s->ntc_raw[i] != raw || s->ntc_generation[i] != ecu.cal.generation) {
+        s->ntc_value[i] = ntc(raw, c, at);
+        s->ntc_raw[i] = raw;
+        s->ntc_generation[i] = ecu.cal.generation;
+        s->ntc_seen[i] = 1;
+    }
+    return s->ntc_value[i];
+}
 void sensors_update(u32 now) {
     const u8 *c = cal_active();
     Sensors *s = &ecu.sensors;
@@ -88,9 +100,9 @@ void sensors_update(u32 now) {
                        ? (s16)get16(c + 0x5B2)
                        : lerp((s16)get16(c + 0x594 + 2U * i), (s16)get16(c + 0x596 + 2U * i), f);
     raw = sample(10, c[0x62A], now, &s->clt.quality);
-    s->clt.value = ntc(raw, c, 0x550);
+    s->clt.value = temperature(0, raw, c, 0x550);
     raw = sample(11, c[0x62B], now, &s->iat.quality);
-    s->iat.value = ntc(raw, c, 0x572);
+    s->iat.value = temperature(1, raw, c, 0x572);
     raw = sample(5, c[0x62D], now, &s->battery.quality);
     s->battery.value = (s16)((u32)raw * 1000UL / 36UL);
     if (s->battery.value < get16(c + CAL_MIN_BAT) || s->battery.value > 18000)

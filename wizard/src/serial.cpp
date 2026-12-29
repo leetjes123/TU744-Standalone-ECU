@@ -1,5 +1,6 @@
 #include "serial.h"
 #include <cstdio>
+#include <cstring>
 
 bool SerialPort::open(const char* port, int baudRate) {
     close();
@@ -65,6 +66,38 @@ int SerialPort::read(unsigned char* buf, int maxLen, int timeoutMs) {
     DWORD bytesRead = 0;
     if (!ReadFile(handle, buf, maxLen, &bytesRead, NULL)) return -1;
     return (int)bytesRead;
+}
+
+int SerialPort::readAvailable(unsigned char* buf, int maxLen, int timeoutMs, bool* lineError) {
+    if (!isOpen() || maxLen < 1) return -1;
+    int total = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        COMSTAT state = {}; DWORD errors = 0, got = 0;
+        if (!ClearCommError(handle, &errors, &state)) return -1;
+        if (errors && lineError) *lineError = true;
+        DWORD want = state.cbInQue < DWORD(maxLen - total) ? state.cbInQue : DWORD(maxLen - total);
+        if (!want) {
+            if (pass || timeoutMs < 1) break;
+            // A blocking read of one byte: no polling and no Sleep() rounding.
+            want = 1;
+            COMMTIMEOUTS timeouts = {};
+            timeouts.ReadTotalTimeoutConstant = timeoutMs;
+            timeouts.WriteTotalTimeoutConstant = 500;
+            if (!SetCommTimeouts(handle, &timeouts)) return -1;
+        }
+        if (!ReadFile(handle, buf + total, want, &got, NULL)) return -1;
+        total += int(got);
+        if (!got || state.cbInQue) break;
+    }
+    return total;
+}
+
+bool SerialPort::setBaud(int baudRate) {
+    DCB dcb = {};
+    dcb.DCBlength = sizeof(dcb);
+    if (!isOpen() || !GetCommState(handle, &dcb)) return false;
+    dcb.BaudRate = baudRate;
+    return SetCommState(handle, &dcb) != 0;
 }
 
 bool SerialPort::write(const unsigned char* buf, int len) {

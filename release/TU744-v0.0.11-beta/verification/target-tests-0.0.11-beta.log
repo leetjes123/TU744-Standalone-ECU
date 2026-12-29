@@ -1,0 +1,72 @@
+== artifacts: rc=0
+OK
+== flash_target: rc=0
+PASS 30 linked stock flash HAL cases; RAM-only commands, both slots, DQ5 failures, timeout reset and bounds
+== faults_target: rc=0
+PASS 6 linked C166 sensor fault cases: measured rail/stale values, DTC recording, uninhibited plans
+== fwupdate_target: rc=0
+PASS 18 linked firmware-update handler cases; LRE-B4 wire protocol, erase/program in RAM only, status and page sums
+== input_clock: rc=0
+PASS 244 Keil ISR clock-publication interleavings (60 deferred ticks); both negative controls detected
+== knock_oem: rc=0
+PASS 2007 unchanged-ROM detector comparisons
+== knock_boot_target: rc=0
+PASS knock IC boot: 5 identical pin states; standalone hold 16.040 ms vs OEM 16.042 ms (Keil; emulator 25.562 ms); release 0.3 us; BF2 matches ROM for 0..19 kHz
+== converted_calibration: rc=0
+PASS 1181 migrated calibration checks: 1024 linked map cells, 16 linked cranking points, 141 angular references; original dwell/deadtime retained
+== fuel_target: rc=0
+PASS 44 linked C167 fuel/AE cases: VE, multiplicative enrichment, wrap, saturation, neutral recovery, wideband check
+== migration: rc=0
+PASS schema-4 migration preserves every existing calibration byte; knock disabled
+== knock_target: rc=0
+PASS linked C166 knock: 2024 detector cases, 1024 voltage conversions, global advance and serialized monitor
+== oem_cadence: rc=0
+PASS 768 OEM adaptive-cadence/RTOS release cases
+== oem_adc: rc=0
+PASS 4096 OEM whole-word ADC publication comparisons
+== oem_digital: rc=0
+PASS 13569 OEM digital initialization/filter/publication comparisons
+== oem: rc=0
+PASS 12800 compiled-C versus native-ROM routine calls (6400 coolant, 6400 steady-MIL contracts)
+== oem_history: rc=0
+PASS 612 history codec/retained-RAM checks
+== oem_inputs: rc=0
+PASS 22088 OEM IAT, operating-state and context comparisons
+== oem_readiness: rc=0
+PASS 13977 OEM completion-mask/counter/init/clear comparisons
+== crank_first_fire_target: rc=0
+3 cases, 0 with a sync loss
+== oem_rotation: rc=0
+PASS 13740 OEM rotation, period and speed comparisons
+== oem_ignition: rc=0
+PASS oem_ignition_segment == ROM 37CA0 for 40000 cases, 6475 distinct path signatures
+== oem_timing: rc=0
+PASS 5920 unchanged-ROM dwell controller comparisons
+== oem_voltage: rc=0
+PASS 28577 OEM voltage conditioning/producer comparisons
+== oem_vss: rc=0
+PASS 6976 OEM vehicle-speed producer/reset comparisons
+== oem_vss_input: rc=0
+PASS 7046 OEM vehicle-speed input/init/capture comparisons
+== protocol: rc=0
+PASS compact live frame version 4 idle/sync detail and version 3 compatibility
+== oem_composed: rc=0
+PASS 23312 composed OEM sensor, event, operating-state and MIL sequences
+== oem_records: rc=0
+PASS 33842 OEM record/dispatch comparisons including retained mixed-event history
+== history_owner: rc=0
+PASS 58 Keil history-owner scenarios with modeled EEPROM/admission
+== reset_target: rc=0
+PASS 24 Keil reset-vector/startup cases with dirty RAM and initialization preservation
+== stream: rc=0
+PASS live stream: 15.9 B at 0% jumps; 15.9 B at 0% jumps; 17.7 B at 5% jumps; 26.7 B at 40% jumps; 39.0 B at 100% jumps; 92.7% of samples kept with a damaged block in every 100
+== stream_target: rc=0
+PASS linked K-line set-up: stream state cleared from dirty RAM, byte transfers, no far access to on-chip RAM
+== target: rc=0
+PASS 1095 Keil-machine-code arithmetic/calibration checks
+== knock_windows: rc=0
+PASS windows 12000 RPM mode=2 samples=11 retard=12.0
+== oem_scheduler_target: rc=0
+{'rpm': 4000, 'dwell_us': 3000, 'traffic': True, 'pulse_us': 1000, 'origin': 65520, 'advance10': -100, 'cranking': False, 'revolutions': 6, 'instructions': 95089, 'inhibits': 0, 'tooth': 31, 'state': 2, 'epoch': 1, 'losses': 0, 'capture_blocks': 14, 'capture_overruns': 0, 'pec_transfers': 348, 'irq_count': 197, 'outputs': {'P2.0': [0, 1, 0, 1, 0, 1, 0, 1], 'P2.1': [0, 1, 0, 1, 0, 1, 0, 1], 'P7.6': [0, 1, 0, 1, 0, 1, 0, 1], 'P7.5': [0, 1, 0, 1, 0, 1, 0, 1, 0], 'P7.4': [0, 1, 0, 1, 0, 1, 0, 1], 'P8.7': [0, 1, 0, 1, 0, 1, 0, 1, 0]}, 'pc': '0xe600', 'stack': 126, 'user': 80, 'max_masked_cycles': 144, 'pulse_widths_us': {'P2.0': [2973.9, 2973.9, 2973.9, 2973.9], 'P2.1': [2973.7, 2973.7, 2973.7, 2973.7], 'P7.6': [1000.0, 1000.0, 1000.0, 1000.0], 'P7.5': [1000.0, 1000.0, 1000.0, 1000.0], 'P7.4': [1000.0, 1000.0, 1000.0, 1000.0], 'P8.7': [1000.0, 1000.0, 1000.0, 1000.0]}, 'fire_error_us': {0: [-11.266666666668607, -11.266666666674428, -11.266666666662786, -11.266666666662786], 1: [-11.266666666662786, -11.266666666662786, -11.266666666662786, -11.266666666662786]}}
+== timing_target: rc=0
+{'rpm': 4000, 'dwell_us': 3000, 'traffic': True, 'pulse_us': 1000, 'origin': 65520, 'advance10': -100, 'cranking': False, 'revolutions': 6, 'instructions': 95089, 'inhibits': 0, 'tooth': 31, 'state': 2, 'epoch': 1, 'losses': 0, 'capture_blocks': 14, 'capture_overruns': 0, 'pec_transfers': 348, 'irq_count': 197, 'outputs': {'P2.0': [0, 1, 0, 1, 0, 1, 0, 1], 'P2.1': [0, 1, 0, 1, 0, 1, 0, 1], 'P7.6': [0, 1, 0, 1, 0, 1, 0, 1], 'P7.5': [0, 1, 0, 1, 0, 1, 0, 1, 0], 'P7.4': [0, 1, 0, 1, 0, 1, 0, 1], 'P8.7': [0, 1, 0, 1, 0, 1, 0, 1, 0]}, 'pc': '0xe600', 'stack': 126, 'user': 80, 'max_masked_cycles': 144, 'pulse_widths_us': {'P2.0': [2973.9, 2973.9, 2973.9, 2973.9], 'P2.1': [2973.7, 2973.7, 2973.7, 2973.7], 'P7.6': [1000.0, 1000.0, 1000.0, 1000.0], 'P7.5': [1000.0, 1000.0, 1000.0, 1000.0], 'P7.4': [1000.0, 1000.0, 1000.0, 1000.0], 'P8.7': [1000.0, 1000.0, 1000.0, 1000.0]}, 'fire_error_us': {0: [-11.266666666668607, -11.266666666674428, -11.266666666662786, -11.266666666662786], 1: [-11.266666666662786, -11.266666666662786, -11.266666666662786, -11.266666666662786]}}

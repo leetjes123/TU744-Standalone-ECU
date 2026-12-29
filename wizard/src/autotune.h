@@ -71,6 +71,7 @@ struct AutoTuneCellProposal {
 };
 
 struct AutoTune {
+    static constexpr float MIN_SAMPLE_INTERVAL=0.045f; // s; closer samples are left out
     bool collecting=false;
     AutoTuneSettings settings;
     struct Frame { float time; MonitorData data; bool ok; };

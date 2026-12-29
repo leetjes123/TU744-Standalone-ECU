@@ -152,6 +152,14 @@ def page_sums(page):
 
 
 checks = 0
+# Both RAM routines are copied by hal_copy_code. The linker may put them across
+# a 16 KiB page boundary, where a far pointer wraps: copy across one here, so
+# that this does not depend on where the current build happens to place them.
+for source, size in ((0x23F00, 0x19E), (0x23FFE, 4), (0x24000, 0x180), (0x20010, 0x20)):
+    result = target.call('hal_copy_code', {8: 0x2F00, 9: 0xE0, 10: source & 0xffff, 11: source >> 16, 12: size})
+    assert result & 255 == 1
+    assert bytes(mem.read8(0x382F00 + i) for i in range(size)) == bytes(target.image[source:source + size]), hex(source)
+    checks += 1
 target.call('ecu_init', {8: 1})
 entry = target.symbols['hal_firmware_update']
 cpu.reset(ip=entry & 0xffff, csp=entry >> 16)
@@ -162,6 +170,9 @@ for _ in range(200000):
     if in_ram():
         break
 assert in_ram(), 'handler not entered'
+start, end = target.symbols['fw_update_start'], target.symbols['fw_update_end']
+assert bytes(mem.read8(cpu.pc() + i) for i in range(end - start)) == bytes(target.image[start:end]), 'RAM copy differs'
+checks += 1
 run_until_idle()
 checks += 1
 

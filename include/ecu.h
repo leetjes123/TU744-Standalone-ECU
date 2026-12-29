@@ -253,11 +253,18 @@ typedef struct {
     u16 speed_kph, oxygen_mv, afr10;
     u8 vss_valid, wideband_ready;
     u32 stamp;
+    /* Last conversion of coolant [0] and intake air [1]: see temperature(). */
+    u16 ntc_raw[2], ntc_generation[2];
+    s16 ntc_value[2];
+    u8 ntc_seen[2];
 } Sensors;
 typedef struct {
     volatile u32 last, normal, revolution, gap_stamp, losses;
     volatile u32 older; /* acquisition: the interval before `normal` */
     volatile u16 rpm, epoch, cycle;
+    /* Last timed half turn in 1.6 us (0 = none, or under about 286 rpm) and
+       the epoch it was timed in. */
+    volatile u16 half, half_epoch;
     volatile u8 state, tooth, seen, have_gap;
     volatile u8 loss_reason, loss_tooth; /* last counted loss: ROT_LOSS_*, tooth at loss */
 } Rotation;
@@ -392,12 +399,42 @@ typedef struct {
     u8 packet[40], used, length, checksum, state;
     u32 started;
     u8 tx[132];
-    u16 tx_length, tx_position;
+    u16 tx_length; /* reply waiting for the transmitter */
     u32 rejected, dropped;
     u8 job, step; /* stepped calibration transaction in progress */
     u8 update;    /* command 01 accepted: enter the update handler after the reply */
     u32 update_at;
+    /* Baud rate (stream_format.h RATE_xxx): in use, and accepted but not yet
+       applied. Past rate_until without a valid request, 19531 returns. */
+    u8 rate, rate_next;
+    u32 rate_until;
 } Protocol;
+/* Buffers the PEC can reach (segment 0). The C167's own 2 KB XRAM at E000
+   holds them: no external bus cycles, and iRAM is full. Startup does not
+   clear it; board_init and stream_init set what matters. */
+#define STREAM_RING 1536U
+#define STREAM_SENDING 1U
+#define STREAM_LAST 2U /* sending up to `limit`, then the host's turn */
+typedef struct {
+    /* STREAM_DELTA_SLOTS each: sent with the previous record, and current.
+       encode() relies on `now` directly following `last`. */
+    u16 last[39], now[39], mask;
+    u16 head, tail, sent, wrap, limit, generation;
+    u8 open, turn, slot, skipped;
+    u32 turn_until, close_at, sampled_at;
+    u8 ring[STREAM_RING + 78U];
+} StreamState;
+#define UART_RX_RING 64U
+typedef struct {
+    u8 rx[UART_RX_RING], tx[132];
+    StreamState stream;
+} FastRam;
+typedef char check_fast_ram[(sizeof(FastRam) <= 2048) ? 1 : -1];
+#ifdef __C166__
+#define fast_ram (*(FastRam SYSTEM_RAM *)0xE000)
+#else
+extern FastRam fast_ram;
+#endif
 typedef struct {
     u8 phase, slot, active_slot, valid, header[32], verify[32];
     u16 offset, crc, generation;
@@ -475,6 +512,8 @@ void hal_injector_off(u8 channel) SHARED;
 u8 hal_outputs_off(void) SHARED;
 /* Counts crank capture interrupts; it does not change while the crank is still. */
 u16 hal_crank_activity(void) SHARED;
+/* A plan was just published: the next segment pass uses its advance. */
+void hal_plan_published(void);
 void hal_phase_arm(void) SHARED;
 void hal_phase_disarm(void) SHARED;
 void hal_aux(u8 pump, u8 fan, u8 boost, u8 gauge, u8 heaters, u8 mil);
@@ -487,7 +526,13 @@ u8 hal_eeprom_read(u16 address, u8 *bytes, u8 length);
 u8 hal_eeprom_write(u16 address, const u8 *bytes, u8 length);
 u8 hal_eeprom_busy(void); /* 0=ready, 1=busy, 2=bus failure */
 void hal_watchdog_service(void);
-void hal_uart_send(u8 byte);
+/* Serial line: whole blocks by PEC, no interrupt per byte. Blocks must lie
+   in fast_ram and stay unchanged until hal_uart_ready. The receiver is off
+   while a block goes out, so its echo on the single wire is never seen. */
+#define HAL_UART_BLOCK 255U
+void hal_uart_write(u8 SYSTEM_RAM *bytes, u16 count);
+void hal_uart_drain(void); /* pass received bytes to protocol_receive */
+void hal_uart_rate(u8 reload);
 /* Enter the RAM firmware-update handler; returns only if it cannot start. */
 void hal_firmware_update(void);
 u8 hal_uart_ready(void);
@@ -536,6 +581,7 @@ u8 rotation_edge(u32 capture_ticks) SHARED;
 u8 rotation_block(volatile u16 SYSTEM_RAM *cap, u8 count, u32 last_stamp, u8 eligible, u8 end,
                   u32 *fastest, s8 *shift) SHARED;
 void rotation_snapshot(Rotation *out);
+u16 rotation_half_rpm(const Rotation *r);
 void safety_inhibit(u16 reason, u32 now) SHARED;
 void safety_trip(u16 reason, u8 source, u32 now) SHARED;
 void coil_timeout(u8 channel) SHARED;
@@ -561,7 +607,7 @@ void iac_disable(void);
 void protocol_receive(u8 byte) SHARED;
 void protocol_poll(u32 now);
 void protocol_service(u32 now, u8 steps);
-void protocol_tx_continue(void) SHARED;
+void protocol_flush(void);
 void storage_load(void);
 /* Foreground/boot only. A lease spans a complete journal transaction, including
    EEPROM internal write time. It is separate from the per-transfer SSC lease. */

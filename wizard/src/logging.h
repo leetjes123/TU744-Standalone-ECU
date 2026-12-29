@@ -6,8 +6,9 @@
 #include <vector>
 #include <string>
 
-// Maximum number of samples in the ring buffer (~10 minutes at 20Hz)
-static const int LOG_MAX_SAMPLES = 12000;
+// Maximum number of samples in the ring buffer (10 minutes at the 100 Hz of the
+// live stream)
+static const int LOG_MAX_SAMPLES = 60000;
 
 struct LogState {
     // Signal selection (which signals to plot)
@@ -21,6 +22,7 @@ struct LogState {
     double      lastSampleTime = -1;   // survives clear(); feeds the Sample Gap channel
     LogViewerState viewer;
     int viewerWriteIdx = -1, viewerSampleCount = -1;
+    unsigned long long viewerRangesAt = 0;
 
     // Graph settings
     float       timeWindowSec = 30.0f;  // visible time window

@@ -5,6 +5,15 @@ void rotation_snapshot(Rotation *out) {
     *out = ecu.rotation;
     hal_unlock(lock);
 }
+/* Speed over the last half turn, as the ROM's F8AE. rpm covers a full turn and
+   is renewed once per turn, so it follows the crank about 35 ms later at idle.
+   Without a half turn timed since the last sync: rpm. */
+u16 rotation_half_rpm(const Rotation *r) {
+    u16 half = r->half;
+    if (!r->rpm || half < 500U || r->half_epoch != r->epoch)
+        return r->rpm;
+    return (u16)(18750000UL / half);
+}
 /* Tooth interval above which the ROM does not trust a gap: 4 x 0xC4B4 / 100
    (0x162EE) in its ticks >> 4, about 39 rpm. */
 #define ACQUIRE_SLOWEST_TICKS 32224UL

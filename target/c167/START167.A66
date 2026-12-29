@@ -91,7 +91,7 @@ _VISIBLE EQU 0          ; 0 = Accesses to XBUS are done internally
 ;                       ; 1 = XBUS accesses are made visible on external pins
 ;
 ; XPEN: XRAM & XBUS Peripheral Enable Control Bit (SYSCON.2)
-_XPEN   EQU     0       ; 0 = access to on-chip XRAM & XBUS disable => EXT.BUS
+_XPEN   EQU     1       ; 0 = access to on-chip XRAM & XBUS disable => EXT.BUS
 ;                       ; 1 = on-chip XRAM & XBUS is accessed
 ;
 ; BDRSTEN: Bidirectional Reset Enable Bit (SYSCON.3, only in some devices)

@@ -84,7 +84,7 @@ The visual dashboard has an RPM gauge, MAP/TPS bars, and a mixture panel with
 measured AFR, target AFR and applied STFT. Standard layout adds temperatures,
 battery and fuel/ignition details; Compact keeps the primary instruments and
 engine status. Diagnostic adds the full signal table. Recent RPM/MAP trends are
-expandable and show up to 200 accepted samples, not a fixed time interval.
+expandable and show up to 1000 accepted samples, not a fixed time interval.
 Instruments reflow into fewer columns in narrow windows. Gauge shapes are vector
 drawings; instrument fonts are rendered at their display sizes and rebuilt when
 the window moves between displays with different DPI settings. Gauge ranges are

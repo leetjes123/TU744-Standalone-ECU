@@ -179,16 +179,20 @@ void LogState::refreshViewer() {
     v.timeOrigin=origin;
     v.log.time.resize(sampleCount); v.log.columns.resize(SIG_COUNT+1);
     for(auto& column:v.log.columns) column.resize(sampleCount);
-    for(int i=0;i<sampleCount;++i) {
-        const int index=(oldest+i)%LOG_MAX_SAMPLES;
-        const float time=float(sampleTimes[index]-origin);
-        v.log.time[i]=v.log.columns[0][i]=time;
-        for(int s=0;s<SIG_COUNT;++s) v.log.columns[s+1][i]=data[s][index];
+    for(int i=0;i<sampleCount;++i)
+        v.log.time[i]=v.log.columns[0][i]=float(sampleTimes[(oldest+i)%LOG_MAX_SAMPLES]-origin);
+    // The ring is at most two blocks per signal.
+    const int before=std::min(sampleCount,LOG_MAX_SAMPLES-oldest);
+    for(int s=0;s<SIG_COUNT;++s) {
+        std::copy(data[s]+oldest,data[s]+oldest+before,v.log.columns[s+1].begin());
+        std::copy(data[s],data[s]+(sampleCount-before),v.log.columns[s+1].begin()+before);
     }
-    for(auto& signal:v.signals) {
+    // The ranges of a long history hardly move; once a second is enough.
+    const unsigned long long tick=GetTickCount64();
+    if(sampleCount<4000 || tick-viewerRangesAt>=1000) { viewerRangesAt=tick; for(auto& signal:v.signals) {
         const auto stats=SelectedGraphStatistics(v.log.time,v.log.columns[signal.colIndex],v.log.columnNames[signal.colIndex],0,v.log.time.back());
         if(stats.count) { signal.fullMin=stats.minimum; signal.fullMax=stats.maximum; }
-    }
+    } }
     v.log.sampleCount=sampleCount; v.log.duration=v.log.time.back();
     v.parseOk=v.log.duration>0;
     if(v.followLatest) {

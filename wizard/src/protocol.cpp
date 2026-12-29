@@ -20,26 +20,20 @@ int EcuProtocol::transact(const unsigned char* payload,int payloadLen,unsigned c
         return n;
     }
     auto fail=[this](uint8_t cause) { lastFailure=cause; return -1; };
-    if(!port || !port->isOpen()) return fail(LINK_SERIAL_ERROR);
+    if(!wire.write && (!port || !port->isOpen())) return fail(LINK_SERIAL_ERROR);
     unsigned char packet[128],raw[512];
     const int length=BuildRequestPacket(payload,payloadLen,packet,sizeof(packet));
     if(length<0) return fail(LINK_BAD_FRAME);
-    PurgeComm(port->handle,PURGE_RXCLEAR);
-    DWORD written=0;
-    if(!WriteFile(port->handle,packet,length,&written,nullptr) || written!=DWORD(length)) return fail(LINK_SERIAL_ERROR);
-    COMMTIMEOUTS timeouts={}; timeouts.ReadIntervalTimeout=MAXDWORD;
-    timeouts.ReadTotalTimeoutConstant=1; timeouts.WriteTotalTimeoutConstant=500;
-    if(!SetCommTimeouts(port->handle,&timeouts)) return fail(LINK_SERIAL_ERROR);
+    if(!wire.write) PurgeComm(port->handle,PURGE_RXCLEAR);
+    if(!wireWrite(packet,length)) return fail(LINK_SERIAL_ERROR);
     int total=0; const DWORD start=GetTickCount();
     while(GetTickCount()-start<DWORD(timeoutMs) && total<int(sizeof(raw))) {
-        COMSTAT state={}; DWORD errors=0;
         // Framing/parity/overrun errors: usually electrical noise on the K-line.
-        if(!ClearCommError(port->handle,&errors,&state) || errors) return fail(LINK_SERIAL_ERROR);
-        if(!state.cbInQue) { Sleep(1); continue; }
-        DWORD count=0;
-        const DWORD want=state.cbInQue<DWORD(sizeof(raw)-total)?state.cbInQue:DWORD(sizeof(raw)-total);
-        if(!ReadFile(port->handle,raw+total,want,&count,nullptr)) return fail(LINK_SERIAL_ERROR);
-        total+=int(count);
+        bool lineError=false;
+        const int count=wireRead(raw+total,int(sizeof(raw))-total,10,&lineError);
+        if(count<0 || lineError) return fail(LINK_SERIAL_ERROR);
+        if(!count) continue;
+        total+=count;
         // Accept adapters with or without local echo, never arbitrary payload
         // bytes that happen to resemble a frame header.
         int at=0;
@@ -57,6 +51,16 @@ int EcuProtocol::transact(const unsigned char* payload,int payloadLen,unsigned c
         }
     }
     return fail(LINK_TIMEOUT);
+}
+
+bool EcuProtocol::wireWrite(const unsigned char* data,int length) {
+    if(wire.write) return wire.write(data,length);
+    DWORD written=0;
+    return port && port->isOpen() && WriteFile(port->handle,data,length,&written,nullptr) && written==DWORD(length);
+}
+int EcuProtocol::wireRead(unsigned char* data,int capacity,int timeoutMs,bool* lineError) {
+    if(wire.read) return wire.read(data,capacity,timeoutMs);
+    return port ? port->readAvailable(data,capacity,timeoutMs,lineError) : -1;
 }
 
 bool EcuProtocol::getVersion() {
@@ -381,6 +385,9 @@ void EcuProtocol::pollMonitor() {
 // queued; the UI drains the queue, so no frame is lost while a later request
 // is in flight, and log times reflect when the ECU answered.
 void EcuProtocol::monitorCycle() {
+    const Turn turn=streamTurn();
+    if(turn==Turn::Done) { monitorFailCount=0; return; }
+    if(turn==Turn::Failed) { ++monitorFailCount; ++linkFailureTotal; return; }
     EnterCriticalSection(&serialCS);
     const bool ok=readMonitor(threadMonitor);
     const uint8_t cause=ok ? LINK_OK : (lastFailure ? lastFailure : LINK_DECODE);
@@ -393,13 +400,120 @@ void EcuProtocol::monitorCycle() {
         return;
     }
     monitorFailCount=0;
+    sample.receivedQpc=stamp.QuadPart;
+    queueSample(sample);
+}
+void EcuProtocol::queueSample(MonitorSample& sample) {
     sample.data.linkFailures=linkFailureTotal;
     sample.data.linkLastFailure=linkLastFailure;
-    sample.receivedQpc=stamp.QuadPart;
     std::lock_guard<std::mutex> guard(sampleMutex);
     if(sampleQueue.size()>=MONITOR_QUEUE_MAX) { sampleQueue.pop_front(); ++droppedTotal; }
     sample.data.droppedFrames=droppedTotal;
     sampleQueue.push_back(sample);
+}
+// ============================================================
+//  Live stream. The ECU records one sample per control pass and sends them by
+//  itself; the K-line has one wire, so it does that in turns of 100 ms. Samples
+//  taken while we hold the line (asking for the next turn, live map edits) wait
+//  in the ECU and follow in the next turn.
+// ============================================================
+static const struct { unsigned char reload; int baud; } STREAM_RATES[]={ {RATE_62K,62500},{RATE_39K,39062},{RATE_BASE,19200} };
+static const int STREAM_RATE_COUNT=3, STREAM_LEASE=10; // turns in 10 ms
+
+// The ECU answers at the old rate and then changes over. It returns to 19200
+// by itself when it hears nothing valid, so a failed change always ends there.
+bool EcuProtocol::changeBaud(int index) {
+    const int wanted=STREAM_RATES[index].baud;
+    if(wanted==baud) return true;
+    auto set=[this](int value) { return wire.setBaud ? wire.setBaud(value) : wire.write ? true : port && port->setBaud(value); };
+    const unsigned char request[]={0x36,STREAM_RATES[index].reload}; unsigned char answer[1];
+    const bool agreed=transact(request,2,answer,1,150)==1 && !answer[0];
+    if(agreed && set(wanted)) {
+        baud=wanted; Sleep(20); // applied in the ECU's next pass
+        unsigned char probe=0x20,reply[10];
+        for(int i=0;i<2;++i) if(transact(&probe,1,reply,10,60)==10) return true;
+    }
+    if(!agreed && lastFailure==LINK_OK) return false; // refused: nothing has changed
+    // Unknown which rate the ECU is at now. Wait until it is back at 19200.
+    set(19200); baud=19200; Sleep(DWORD(RATE_SILENCE_MS)+100);
+    return wanted==19200;
+}
+EcuProtocol::Turn EcuProtocol::openStream() {
+    unsigned char reply[STREAM_START_BYTES];
+    const unsigned char start[]={0x37,1};
+    // Ask first: older firmware refuses and never sees a baud rate request.
+    int n=transact(start,2,reply,sizeof(reply),200);
+    if(n==1) { streamUnsupported=true; return Turn::Unsupported; }
+    if(n!=STREAM_START_BYTES) return Turn::Failed;
+    // Twice each: one disturbed byte must not cost the whole session its rate.
+    while(streamRate<STREAM_RATE_COUNT-1 && !changeBaud(streamRate) && !changeBaud(streamRate)) ++streamRate;
+    if(transact(start,2,reply,sizeof(reply),200)!=STREAM_START_BYTES || !stream.begin(reply,STREAM_START_BYTES)) return Turn::Failed;
+    streamClock.reset(); streamLosses=streamSamples=streamFailures=0; streamOpen=true;
+    return Turn::Done;
+}
+EcuProtocol::Turn EcuProtocol::streamTurn() {
+    if(!streamAllowed || streamUnsupported || (exchange && !wire.write)) return Turn::Unsupported;
+    EnterCriticalSection(&serialCS);
+    struct Leave { CRITICAL_SECTION* cs; ~Leave() { LeaveCriticalSection(cs); } } leave{&serialCS};
+    if(!streamOpen) {
+        const Turn opened=openStream();
+        if(opened==Turn::Failed) {
+            linkLastFailure=lastFailure ? lastFailure : uint8_t(LINK_DECODE);
+            if(++streamFailures>=3 && baud!=19200) { endStream(); streamFailures=0; }
+        }
+        if(opened!=Turn::Done) return opened;
+    }
+    const unsigned char ask[]={0x37,2,STREAM_LEASE};
+    unsigned char packet[8],data[1024];
+    const int length=BuildRequestPacket(ask,3,packet,sizeof(packet));
+    stream.beginTurn(packet,length);
+    if(!wireWrite(packet,length)) { streamOpen=false; linkLastFailure=LINK_SERIAL_ERROR; return Turn::Failed; }
+    LARGE_INTEGER frequency,now; QueryPerformanceFrequency(&frequency); QueryPerformanceCounter(&now);
+    const int64_t begun=now.QuadPart, tick=frequency.QuadPart/1000;
+    int64_t last=begun; std::vector<StreamRecord> records;
+    const uint32_t lossesBefore=stream.losses, skippedBefore=stream.skipped;
+    while(!stream.turnOver()) {
+        const int n=wireRead(data,sizeof(data),20);
+        QueryPerformanceCounter(&now);
+        if(n<0) { streamOpen=false; linkLastFailure=LINK_SERIAL_ERROR; return Turn::Failed; }
+        if(!n) {
+            // A record follows every 10 to 20 ms. Silence: the mark was lost.
+            if(now.QuadPart-last>tick*(stream.heard() ? 80 : 200)) { stream.silence(); break; }
+        } else {
+            last=now.QuadPart; records.clear();
+            stream.feed(data,n,now.QuadPart,records);
+            for(const StreamRecord& r:records) {
+                MonitorSample sample; unsigned char frame[76];
+                stream.rebuild(r,frame);
+                if(!DecodeMonitor(frame,76,sample.data)) { ++linkFailureTotal; linkLastFailure=LINK_DECODE; continue; }
+                sample.receivedQpc=streamClock.toQpc(r,frequency.QuadPart);
+                queueSample(sample); ++streamSamples;
+            }
+        }
+        // Never longer than the turn and a full ECU buffer at 19200 baud.
+        if(now.QuadPart-begun>tick*(STREAM_LEASE*10+1500)) { stream.silence(); break; }
+    }
+    if(stream.skipped!=skippedBefore) { std::lock_guard<std::mutex> guard(sampleMutex); droppedTotal+=stream.skipped-skippedBefore; }
+    const uint32_t lost=stream.losses-lossesBefore;
+    if(lost) { linkFailureTotal+=lost; streamLosses+=lost; linkLastFailure=LINK_BAD_FRAME; }
+    // Refused: the ECU was reset or runs another calibration. Start again.
+    if(stream.refused()) streamOpen=false;
+    if(!stream.heard() && !stream.refused()) {
+        linkLastFailure=LINK_TIMEOUT;
+        if(++streamFailures>=3) { endStream(); if(streamRate<STREAM_RATE_COUNT-1) ++streamRate; }
+        return Turn::Failed;
+    }
+    streamFailures=0;
+    // A noisy line gets a slower rate. At 19200 the ECU may have to skip samples
+    // when many values change at once.
+    if(streamSamples+50<streamLosses*50 && streamLosses>=5 && streamRate<STREAM_RATE_COUNT-1) { endStream(); ++streamRate; }
+    else if(streamSamples>5000) streamSamples=streamLosses=0;
+    return Turn::Done;
+}
+void EcuProtocol::endStream() {
+    if(streamOpen) { const unsigned char stop[]={0x37,0}; unsigned char r[1]; transact(stop,2,r,1,150); }
+    streamOpen=false;
+    if(baud!=19200) changeBaud(STREAM_RATE_COUNT-1);
 }
 static DWORD WINAPI MonitorThreadProc(LPVOID param) {
     EcuProtocol* ecu = (EcuProtocol*)param;
@@ -411,8 +525,14 @@ static DWORD WINAPI MonitorThreadProc(LPVOID param) {
             continue;
         }
         ecu->monitorCycle();
-        Sleep(ecu->monitorIntervalMs);
+        // The stream paces itself; only polling needs the pause.
+        // Sleep(1) lets a thread waiting for serialCS go first.
+        Sleep(ecu->streamOpen ? 1 : ecu->monitorIntervalMs);
     }
+    // Everything outside this thread talks at 19200 baud.
+    EnterCriticalSection(&ecu->serialCS);
+    ecu->endStream();
+    LeaveCriticalSection(&ecu->serialCS);
     return 0;
 }
 
@@ -424,6 +544,7 @@ void EcuProtocol::startMonitor() {
     if (monitorThread) return; // already running
     threadRunning = true;
     threadPaused = false;
+    streamUnsupported = false; streamFailures = 0;
     monitorActive = true;
     monitorThread = CreateThread(nullptr, 0, MonitorThreadProc, this, 0, nullptr);
 }

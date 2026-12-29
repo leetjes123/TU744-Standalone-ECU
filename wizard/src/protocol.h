@@ -1,5 +1,6 @@
 #pragma once
 #include "serial.h"
+#include "live_stream.h"
 #include <atomic>
 #include <deque>
 #include <mutex>
@@ -126,13 +127,29 @@ struct EcuProtocol {
     uint8_t lastFailure=LINK_OK; // cause of the last failed transact (serial owner only)
     // Transport injection is used by protocol and failure-recovery tests.
     std::function<int(const unsigned char*,int,unsigned char*,int,int)> exchange;
+    // The same one level lower: the wire itself, for tests of the live stream.
+    // Unset, the serial port is used. read(-1) = port gone.
+    struct Wire {
+        std::function<bool(const unsigned char*,int)> write;
+        std::function<int(unsigned char*,int,int)> read;
+        std::function<bool(int)> setBaud;
+    } wire;
     // Set once the ECU rejects a version 4 live request (firmware 0.0.2 or older).
     bool liveV4Unsupported=false;
     // Set once the ECU rejects a version 5 live request (firmware 0.0.7 or older).
     bool liveV5Unsupported=false;
     // Set once the ECU rejects a version 6 live request (firmware without live frame 6).
     bool liveV6Unsupported=false;
-    void setPort(SerialPort* p) { port=p; liveV4Unsupported=false; liveV5Unsupported=false; liveV6Unsupported=false; }
+    // Live stream (commands 36 and 37): the ECU sends one compact record per
+    // control pass by itself. Off for firmware without it; live-frame polling
+    // then goes on as before. All fields belong to the monitor thread.
+    bool streamAllowed=true;            // user or test switch
+    bool streamUnsupported=false;
+    bool streamOpen=false;
+    int streamRate=0;                   // index of the baud rate to try next
+    int baud=19200;                     // in use on both sides
+    uint32_t streamLost() const { return stream.losses; }
+    void setPort(SerialPort* p) { port=p; streamUnsupported=streamOpen=false; streamRate=0; baud=19200; liveV4Unsupported=false; liveV5Unsupported=false; liveV6Unsupported=false; }
     bool timingHealth(TimingHealth&, bool clearMaxima);
     bool knockDetail(KnockDetail&, bool withJob);
     // Command 35: 0 stops a bench job, 1 starts engine-off sampling, 2 runs the self-test.
@@ -174,12 +191,25 @@ struct EcuProtocol {
     void destroyThread();   // call at shutdown
     bool consumeMonitorUpdate(MonitorData& out); // latest frame only; drops the rest
     size_t drainMonitorSamples(std::vector<MonitorSample>& out); // all frames, oldest first
-    void monitorCycle();    // one poll of the monitor thread (also used by tests)
+    void monitorCycle();    // one poll or one stream turn of the monitor thread (also used by tests)
+    void endStream();       // stop the stream and return to 19200 baud
     int  getMonitorFailCount();
     void resetMonitorFailCount();
     void clearMonitorUpdates();
 
     // Lock serial port for main-thread operations (cal read/write)
+private:
+    enum class Turn { Unsupported, Failed, Done };
+    Turn streamTurn();
+    Turn openStream();
+    bool changeBaud(int index);
+    bool wireWrite(const unsigned char* data,int length);
+    int wireRead(unsigned char* data,int capacity,int timeoutMs,bool* lineError=nullptr);
+    void queueSample(MonitorSample& sample);
+    StreamDecoder           stream;
+    StreamClock             streamClock;
+    uint32_t                streamFailures = 0, streamLosses = 0, streamSamples = 0;
+public:
     void lockSerial()   { threadPaused = true; EnterCriticalSection(&serialCS); }
     void unlockSerial() { LeaveCriticalSection(&serialCS); threadPaused = false; }
 

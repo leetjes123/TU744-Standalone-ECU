@@ -1,7 +1,7 @@
 #include "board.h"
 #if STOCK_95080
 #include <string.h>
-extern const u8 far flash_worker_start[], flash_worker_end[];
+extern const u8 huge flash_worker_start[], flash_worker_end[];
 /* Executable external SRAM, with no shared use by journals or controller. */
 static u16 worker_ram[192];
 typedef u16 (far *Worker)(u16 page, u16 offset, u16 value, u16 operation);
@@ -22,8 +22,7 @@ static u8 execute(u8 slot, u16 at, u16 value, u16 op) {
     if (!copied) {
         size = (u16)(flash_worker_end - flash_worker_start);
         if (!size || size > sizeof(worker_ram)) return 0;
-        memcpy(worker_ram, flash_worker_start, size);
-        if (memcmp(worker_ram, flash_worker_start, size)) return 0;
+        if (!hal_copy_code(worker_ram, (const u16 huge *)flash_worker_start, size)) return 0;
         copied = 1;
     }
     /* C166 far DATA pointers are page:14-bit-offset, while CODE pointers

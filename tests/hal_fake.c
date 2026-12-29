@@ -78,6 +78,8 @@ u8 hal_outputs_off(void) {
                 !fake_injectors[2] && !fake_injectors[3]);
 }
 u16 hal_crank_activity(void) { return fake_crank_activity; }
+unsigned fake_plans;
+void hal_plan_published(void) { fake_plans++; }
 void hal_coil_off(u8 ch) {
     fake_coils[ch] = 0;
     ecu.authority.spark_draining &= (u8)~(1U << ch);
@@ -143,14 +145,17 @@ u8 hal_eeprom_busy(void) {
 void hal_watchdog_service(void) {
     fake_watchdog_services++;
 }
-void hal_uart_send(u8 byte) {
-    if (fake_tx_count < 256)
-        fake_tx[fake_tx_count++] = byte;
+u8 fake_uart_busy, fake_uart_rate;
+void hal_uart_write(u8 *bytes, u16 count) {
+    while (count-- && fake_tx_count < 256)
+        fake_tx[fake_tx_count++] = *bytes++;
 }
+void hal_uart_drain(void) {}
+void hal_uart_rate(u8 reload) { fake_uart_rate = reload; }
 u16 fake_firmware_updates;
 void hal_firmware_update(void) {
     fake_firmware_updates++;
 }
 u8 hal_uart_ready(void) {
-    return 1;
+    return (u8)!fake_uart_busy;
 }

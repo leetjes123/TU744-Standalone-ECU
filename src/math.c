@@ -1,4 +1,5 @@
 #include "ecu.h"
+#include <stddef.h>
 u16 get16(const u8 *p) {
     return (u16)(((u16)p[0] << 8) | p[1]);
 }
@@ -19,7 +20,8 @@ s32 clamp32(s32 v, s32 lo, s32 hi) {
 u32 scale32(u32 v, u16 m, u16 d) {
     if (!d)
         return 0xFFFFFFFFUL;
-    if (m && v > 0xFFFFFFFFUL / m)
+    /* Two 16-bit factors cannot overflow: skip the second long division. */
+    if (v > 0xFFFFUL && m && v > 0xFFFFFFFFUL / m)
         return 0xFFFFFFFFUL;
     return v * m / d;
 }
@@ -51,6 +53,7 @@ s16 lerp(s16 a, s16 b, u16 f) {
    negative x precedes every unsigned point). Where x lies between two points
    the span b - a and offset x - a are below 65536, so the interpolation is
    the original (x - a) * 256 / (b - a), exactly. */
+static u8 axis_hint[8];
 u16 axis_fraction(const u8 *axis, u8 n, s16 x, u8 signed_axis, u8 *index) {
     u8 i;
     u16 a, b, offset = 0, span = 0;
@@ -59,10 +62,25 @@ u16 axis_fraction(const u8 *axis, u8 n, s16 x, u8 signed_axis, u8 *index) {
         *index = 0;
         return 0;
     }
-    for (i = 0; i < n - 1; i++) {
+    /* Speed, load and temperature rarely leave their cell between two passes:
+       start there if the previous cell of this axis still lies at or below x.
+       Axes rise strictly (cal_validate), so the search ends in the same cell
+       from any such start. A wrong hint, or one of another axis, only costs
+       the short cut. */
+    i = axis_hint[((u16)(size_t)axis >> 5) & 7U];
+    if (i && i < n - 1) {
+        b = AXIS_WORD(axis + 2U * i);
+        if (signed_axis ? x >= (s16)b : (u16)x >= b)
+            a = b;
+        else
+            i = 0;
+    } else
+        i = 0;
+    for (; i < n - 1; i++) {
         b = AXIS_WORD(axis + 2U * (i + 1U));
         if (signed_axis ? x < (s16)b : (u16)x < b) {
             *index = i;
+            axis_hint[((u16)(size_t)axis >> 5) & 7U] = i;
             if (signed_axis ? (s16)b > (s16)a : b > a) {
                 offset = (u16)((u16)x - a);
                 span = (u16)(b - a);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TuningWizard VERSION 0.0.10 LANGUAGES CXX RC)
+project(TuningWizard VERSION 0.0.11 LANGUAGES CXX RC)
 
 include(CTest)
 if(MSVC)
@@ -62,6 +62,7 @@ add_executable(TuningWizard WIN32
     src/serial.cpp
     src/protocol.cpp
     src/protocol_codec.cpp
+    src/live_stream.cpp
     src/firmware_flash.cpp
     src/cal_defs.cpp
     src/cal_validate_generated.cpp
@@ -91,7 +92,7 @@ add_executable(TuningWizard WIN32
 target_include_directories(TuningWizard PRIVATE src)
 target_compile_definitions(TuningWizard PRIVATE
     NOMINMAX
-    TW_VERSION="${PROJECT_VERSION}"
+    TW_VERSION="${PROJECT_VERSION}-beta"
     TW_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     TW_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     TW_VERSION_PATCH=${PROJECT_VERSION_PATCH}
@@ -131,6 +132,7 @@ if(BUILD_TESTING)
         tests/port_tests.cpp
         tests/diagnostic_tests.cpp
         tests/autotune_tests.cpp
+        tests/stream_tests.cpp
         src/cal_defs.cpp
     src/cal_validate_generated.cpp
     src/tune_transfer.cpp
@@ -143,6 +145,7 @@ if(BUILD_TESTING)
         src/calibration_safety.cpp
         src/protocol.cpp
         src/protocol_codec.cpp
+        src/live_stream.cpp
         src/serial.cpp
         src/firmware_flash.cpp
         src/grid_paste.cpp

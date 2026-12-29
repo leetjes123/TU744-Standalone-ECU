@@ -193,7 +193,7 @@ void Trend(const LogState* log, LogSignal signal, const char* title, bool fresh)
     draw->AddRectFilled(p,ImVec2(p.x+w,p.y+h),ImGui::GetColorU32(ImGuiCol_FrameBg),D(3));
     for(int i=1;i<4;++i) draw->AddLine(ImVec2(p.x,p.y+h*i/4),ImVec2(p.x+w,p.y+h*i/4),ImGui::GetColorU32(ImGuiCol_Border));
     if(fresh && log && log->sampleCount>1) {
-        const int count=std::min(log->sampleCount,200);
+        const int count=std::min(log->sampleCount,1000);
         const auto& def=SIGNAL_DEFS[signal];
         ImVec2 previous;
         for(int i=0;i<count;++i) {
@@ -363,7 +363,7 @@ void DrawDashboard(const MonitorData& m,bool connected,bool monitoring,float age
             "Late event: a charge, injection or ignition segment serviced too late and skipped.");
         if(m.tripSource) ImGui::TextDisabled("Last output trip: %s",TripSourceName(m.tripSource));
     } else if(fresh) ImGui::TextDisabled("Output event counters need firmware 0.0.8");
-    if(layout!=DashboardLayout::Compact && ImGui::CollapsingHeader("Recent engine trends / up to 200 accepted samples")) {
+    if(layout!=DashboardLayout::Compact && ImGui::CollapsingHeader("Recent engine trends / up to 1000 accepted samples")) {
         Trend(history,SIG_RPM,"RPM / 0-8000",fresh);
         Trend(history,SIG_MAP,"MAP / 0-300 kPa",fresh);
     }

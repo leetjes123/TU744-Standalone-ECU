@@ -1,0 +1,10 @@
+Not run or known failing for this package:
+- BENCH AND ENGINE: 0.0.11-beta was never run on a real ECU, a K-line cable, a bench or an engine
+- Tuning Wizard 0.0.11-beta against a real ECU, including the higher baud rates and the fallback to lower ones
+- Logging speed: measured in the Keil simulator only, on a build that differs from this one in the version text; the simulator does not count external memory wait states
+- Idle ignition on the half-turn speed: checked in the simulators with a simple engine model only; a real crank turns less evenly
+- uVision project build
+- Known failing, the same on 0.0.10: tests/test_iac_hold.py, tests/test_lifecycle_target.py, tests/test_audit_target.py
+- Known failing, the same on 0.0.10: tests/test_foreground_target.py stops at the brief DEADLINE inhibit after boot (verification/foreground_image shows the boot without that stop)
+- Known failing, the same on 0.0.10: tests/test_oem_scheduler_faults.py and tests/test_timing_progress.py, pending_capture in tests/test_output_closure_target.py, case_lost_request in tests/test_crank_repair_target.py
+- Known failing, the same on 0.0.10: the noise cases of tests/test_scheduler_regressions.py, which also stop tests/test_engine_target.py

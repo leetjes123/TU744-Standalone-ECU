@@ -515,15 +515,28 @@ static void test_table_math(void) {
         for (b = -32768L; b <= 32767L; b += 263L)
             for (f = 0; f <= 256U; f = (u16)(f + 13U))
                 CHECK(lerp((s16)a, (s16)b, f) == ref_lerp((s16)a, (s16)b, f));
-    for (trial = 0; trial < 4000UL; trial++) {
+    for (trial = 0; trial < 8000UL; trial++) {
         u8 mono = (u8)(trial & 1U);
         u16 v = 0;
         for (i = 0; i < CAL_SIZE; i++) { r = r * 1103515245UL + 12345UL; c[i] = (u8)(r >> 16); }
-        if (mono) {
-            /* Realistic increasing axes; odd trials keep random (possibly unordered) ones. */
+        if (!mono) {
+            /* Unordered axes: cal_validate rejects them, so only the bounds
+               matter. axis_fraction starts at the previous cell and promises
+               the full search's result for rising axes. */
+            for (i = 0; i < 40U; i++) {
+                r = r * 1103515245UL + 12345UL;
+                CHECK(axis_fraction(c + 0x460, 16, (s16)(r >> 16), 1, &x1) <= 256U && x1 <= 14U);
+                CHECK(axis_fraction(c + 0x400, 16, (s16)(r >> 16), 0, &x1) <= 256U && x1 <= 14U);
+            }
+            continue;
+        }
+        {
+            /* Rising axes, equal neighbours included. Hints left by other
+               axes and earlier trials are part of the test. */
             for (i = 0; i < 16U; i++) {
                 r = r * 1103515245UL + 12345UL; v = (u16)(v + ((r >> 16) & 1023U));
                 put16(c + 0x400 + 2U * i, v); put16(c + 0x420 + 2U * i, (u16)(v / 16U));
+                put16(c + 0x440 + 2U * i, (u16)(v * 2U));
                 put16(c + 0x460 + 2U * i, (u16)(s16)((s32)v / 4 - 2000));
             }
         }
@@ -1995,6 +2008,7 @@ int main(void) {
     test_afterstart_revs();
     test_afterstart_sync_loss();
     test_closed_spark();
+    test_half_turn_spark();
     test_idle_valve_limits();
     test_crank_pulse();
     test_wideband_trim_answer();

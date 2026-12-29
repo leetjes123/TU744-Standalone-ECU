@@ -479,10 +479,48 @@ static void test_output_faults(void) {
     charge_first_coil(); CHECK(!hal_outputs_off());
     safety_inhibit(INH_OUTPUT, 0); CHECK(hal_outputs_off());
 }
+/* The half turn timed between boundaries, and the hand-over of the advance:
+   a plan published between two boundaries is used at the second one. */
+static void test_half_turn_and_advance(void) {
+    EnginePlan next;
+    setup(); segment(1, 0, 0);
+    CHECK(!ecu.rotation.half);                             /* nothing timed yet */
+    segment(31, 30000, 30);
+    CHECK(ecu.rotation.half == 15000U && ecu.rotation.half_epoch == ecu.rotation.epoch);
+    ecu.rotation.rpm = 1111;
+    CHECK(rotation_half_rpm(&ecu.rotation) == 1250);
+    segment(1, 70000, 58);                                 /* the slower half with the gap: 28 edges */
+    CHECK(ecu.rotation.half == 20000U && rotation_half_rpm(&ecu.rotation) == 937);
+    ecu.rotation.epoch++;                                  /* sync lost and found: not the old half turn */
+    CHECK(rotation_half_rpm(&ecu.rotation) == 1111);
+    segment(31, 100000, 88);                               /* first boundary of the new epoch */
+    CHECK(!ecu.rotation.half && rotation_half_rpm(&ecu.rotation) == 1111);
+    segment(1, 130000, 116);
+    CHECK(ecu.rotation.half == 15000U && rotation_half_rpm(&ecu.rotation) == 1250);
+    ecu.rotation.rpm = 0;                                  /* stopped */
+    CHECK(!rotation_half_rpm(&ecu.rotation));
+    /* Too slow for the 16-bit half turn. */
+    setup(); segment(1, 0, 0); segment(31, 131072UL, 30); ecu.rotation.rpm = 280;
+    CHECK(!ecu.rotation.half && rotation_half_rpm(&ecu.rotation) == 280);
+    /* An edge count that does not fit a half turn is not a speed. */
+    setup(); segment(1, 0, 0); segment(31, 30000, 29); CHECK(!ecu.rotation.half);
+
+    setup(); oem_prepare(); segment(1, 0, 0);
+    CHECK(oem.adv[0] == 0U);
+    next = ecu.authority.plan; next.advance10 = 150;
+    CHECK(safety_publish(&next)); hal_plan_published();
+    CHECK(irq_enabled);
+    segment(31, 30000, 30);
+    CHECK((s8)oem.adv[0] == 20);                           /* 15 deg in 0.75 deg counts */
+    next.advance10 = -98; CHECK(safety_publish(&next)); hal_plan_published();
+    segment(1, 60000, 58);
+    CHECK((s8)oem.adv[0] == -13);
+    oem_prepare(); CHECK((s8)next_advance == -13);         /* decode and foreground agree */
+}
 int main(void) {
     test_ignition(); test_injection(); test_long_injection(); test_pending_injection(); test_fine_and_reschedule();
     test_charge_revocation(); test_feedback_policy(); test_output_faults();
-    test_split(); test_rotation_boundaries();
+    test_split(); test_rotation_boundaries(); test_half_turn_and_advance();
     printf("PASS %u staged-output/decoder assertions\n", checks);
     return 0;
 }

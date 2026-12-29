@@ -157,6 +157,10 @@ void AutoTune::sample(const MonitorData& m,float time,const AutoTuneContext& ctx
     if(!collecting) { resetHistory(); status="Collection is off"; return; }
     const auto& s=settings;
     const float dt=lastFrameTime>=0 ? time-lastFrameTime : -1;
+    // The live stream brings a sample every 10 to 20 ms. The rate limits, hit
+    // counts and weights are meant for 15 to 20 samples a second: over 14 ms
+    // one step of sensor noise is a "transient", and 20 hits are no evidence.
+    if(dt>0 && dt<MIN_SAMPLE_INTERVAL) return;
     const bool continuous=dt>0 && dt<0.25f && m.generation==lastFrame.generation &&
         m.lossOfSyncCount==lastFrame.lossOfSyncCount;
     const MonitorData prev=lastFrame; lastFrameTime=time; lastFrame=m;

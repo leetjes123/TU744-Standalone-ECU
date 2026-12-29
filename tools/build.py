@@ -171,7 +171,9 @@ def oem(run_tests=True):
              'oem_diagnostics_sensors','oem_diagnostics_capture','oem_diagnostics_context',
              'oem_diagnostics_engine','oem_diagnostics_demand','oem_diagnostics_clear_ported',
              'oem_readiness_init','oem_readiness_update','oem_readiness_clear','oem_diagnostics_readiness',
-             'reset_capture_raw','reset_capture_marker','bridge_reset','bridge_exchange','bridge_sync_losses','bridge_iac_detail','fake_firmware_updates DATA']
+             'reset_capture_raw','reset_capture_marker','bridge_reset','bridge_exchange','bridge_sync_losses','bridge_iac_detail',
+             'bridge_seed','bridge_pass','bridge_slow','bridge_oxygen','bridge_generation','bridge_wire_write','bridge_wire_read','bridge_wire_busy',
+             'bridge_service','bridge_wire_rate','bridge_clock','fake_firmware_updates DATA']
     if os.name=='nt':
         vc=Path(os.environ.get('VCVARS64',r'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat'))
         (out/'oem.def').write_text('EXPORTS\n'+'\n'.join(exports)+'\n')
@@ -200,6 +202,7 @@ def oem(run_tests=True):
     run([sys.executable,ROOT/'tests/test_oem_cadence.py'],ROOT,sys.stdout)
     run([sys.executable,ROOT/'tests/test_iac_hold.py'],ROOT,sys.stdout)
     run([sys.executable,ROOT/'tests/test_protocol.py'],ROOT,sys.stdout)
+    run([sys.executable,ROOT/'tests/test_stream.py'],ROOT,sys.stdout)
 
 if __name__ == '__main__':
     parser=argparse.ArgumentParser();parser.add_argument('target',choices=['native','keil','oem','oem-library','uvision','engine-experimental','stock-95080','stock-native']);args=parser.parse_args()

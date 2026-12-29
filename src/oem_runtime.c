@@ -27,9 +27,13 @@ void diagnostic_mil_update(u32 now) {
     }
 }
 static void publish(u32 now) {
-    u8 i;
-    for (i = 0; i < 107U; i++)
-        ecu.diagnostics.live[i] = oem_runtime.state.events.live[i];
+    /* By words: the C166 library memcpy moves bytes and took 0.7 ms here. */
+    const u16 *from = oem_runtime.state.events.live;
+    u16 *to = ecu.diagnostics.live;
+    u8 i = 107U;
+    do
+        *to++ = *from++;
+    while (--i);
     /* A routine port does not imply a fully integrated event. Support remains
        zero until the board input/task binding is complete for that producer. */
     ecu.diagnostics.mil_flashing_requested =

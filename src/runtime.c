@@ -3,6 +3,7 @@
 #include "oem_runtime.h"
 #include "faults.h"
 #include "knock.h"
+#include "stream.h"
 #include <string.h>
 Ecu ecu;
 TimingHealth timing_health;
@@ -20,6 +21,8 @@ void ecu_init(u8 released) {
     ecu.board_released = released;
     lifecycle_init();
     knock_init();
+    stream_init();
+    ecu.protocol.rate = RATE_BASE;
     ecu.authority.inhibits = INH_SYNC | INH_CAL | (released ? 0 : INH_BOARD);
     ecu.authority.epoch = 1;
     /* Each pair has its own cut budget; stagger the two schedules. */
@@ -102,6 +105,7 @@ void controls_update(u32 now, const Rotation *r) {
     p.epoch = ecu.authority.epoch;
     safety_publish(&p);
     hal_unlock(lock);
+    hal_plan_published();
     auxiliary_update(now, r, c);
     knock_update(now, r, c);
 }
@@ -190,6 +194,7 @@ void ecu_poll(void) {
             safety_inhibit(INH_CAL, now);
             ecu.control.last_control = now;
         }
+        stream_sample(now, &r);
         if (now - ecu.vss_stamp >= 500UL) {
             lock = hal_lock();
             count = ecu.vss_count;
@@ -216,6 +221,7 @@ void ecu_poll(void) {
     iac_service(foreground_ms());
     /* A calibration job step (several ms) runs only right after a release. */
     protocol_service(now, control_ran);
+    protocol_flush(); /* a reply built just now leaves in this pass */
     storage_poll(now);
     lock = hal_lock();
     finished = ecu.milliseconds;

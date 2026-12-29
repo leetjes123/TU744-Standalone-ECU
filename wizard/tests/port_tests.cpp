@@ -40,12 +40,14 @@ static bool firmwareAccepts(EcuProtocol& ecu,const CalBuffer& c) {
 }
 void DiagnosticTests();
 void AutotuneTests();
+void StreamTests(HMODULE firmware);
 int main() {
     DiagnosticTests();
     HMODULE lib=LoadLibraryA(TEST_DLL_PATH); CHECK(lib);
     reset=(Reset)GetProcAddress(lib,"bridge_reset"); bridge=(Bridge)GetProcAddress(lib,"bridge_exchange");
     loss=(SetLoss)GetProcAddress(lib,"bridge_sync_losses"); CHECK(reset&&bridge&&loss);
     iacDetail=(Reset)GetProcAddress(lib,"bridge_iac_detail"); CHECK(iacDetail);
+    StreamTests(lib);
     EcuProtocol ecu; ecu.exchange=actual; reset();
     // Actual firmware rejects unavailable history instead of reporting zero faults.
     Diagnostics unavailable; unavailable.start(false,0); unavailable.step(ecu,0);

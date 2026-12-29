@@ -4,6 +4,7 @@
 #include "faults.h"
 #include "identity.h"
 #include "knock.h"
+#include "stream.h"
 #include <string.h>
 void protocol_receive(u8 byte) SHARED {
     Protocol *p = &ecu.protocol;
@@ -26,7 +27,6 @@ static void reply(const u8 *bytes, u8 length) {
         checksum = (u8)(checksum + bytes[i]);
     }
     p->tx[length + 2U] = checksum;
-    p->tx_position = 0;
     p->tx_length = (u16)(length + 3U);
 }
 #define LIVE_FRAME_V4_BYTES 64
@@ -39,10 +39,24 @@ static void status(u8 ok) {
 static u8 monitor_trim_enabled(void) {
     return (u8)(ecu.cal.valid && (cal_active()[0x5D4] & CFG_STFT) && ecu.control.trim_enabled);
 }
-static u16 monitor_applied_trim(void) {
+u16 monitor_applied_trim(void) {
     /* A config commit can precede the next controller pass. Do not expose a
        cached correction after closed-loop fueling has been switched off. */
     return monitor_trim_enabled() ? ecu.control.applied_trim : 1024U;
+}
+u8 monitor_state(const Rotation *r) {
+    const Controls *s = &ecu.control;
+    return (u8)((r->state == ROT_VALID ? 1 : 0) | (s->mode == ENGINE_CRANKING ? 2 : 0) |
+                (s->mode == ENGINE_RUNNING ? 4 : 0) | (s->dfco ? 8 : 0) |
+                (monitor_trim_enabled() ? 16 : 0) | (s->fan ? 32 : 0) | (s->pump ? 64 : 0) |
+                (s->launch ? 128 : 0));
+}
+u8 monitor_flags(void) {
+    const Controls *s = &ecu.control;
+    return (u8)((s->rev_limited ? 1 : 0) | (s->plan_fuel_cut ? 2 : 0) | (s->plan_spark_cut ? 4 : 0) |
+                (vehicle.antilag ? 8 : 0) | (ecu.cal.dirty ? 16 : 0) |
+                (ecu.storage.phase ? 32 : 0) | (ecu.diagnostics.mil_output ? 64 : 0) |
+                (ecu.cal.staging ? 128 : 0));
 }
 static void monitor(void) {
     u8 b[98];
@@ -159,8 +173,7 @@ static void monitor(void) {
    the enrichment-adjusted target AFR and the knock fallback state.
    Pulse width and advance (all versions) are the plan computed by the last
    control pass, so they stay current while an inhibit refuses publication. */
-static void live_frame(u8 version) {
-    u8 b[LIVE_FRAME_V6_BYTES];
+u8 live_frame(u8 *b, u8 version) {
     const Iac *iac = &ecu.iac; /* foreground-owned, like this handler */
     u16 first_reason, resyncs, overruns, coil_timeouts, injector_clamps, late;
     u8 trip_source, latch_clears;
@@ -186,7 +199,7 @@ static void live_frame(u8 version) {
     injector_clamps = ecu.authority.injector_clamps;
     late = ecu.authority.late_events;
     hal_unlock(lock);
-    memset(b, 0, sizeof(b));
+    memset(b, 0, LIVE_FRAME_V6_BYTES);
     b[0] = version;
     put16(b + 1, r.rpm);
     put16(b + 3, (u16)clamp32(in->map.value, 0, 65535L));
@@ -216,14 +229,8 @@ static void live_frame(u8 version) {
     b[28] = (u8)(s->cell_rpm_fraction > 255U ? 255U : s->cell_rpm_fraction);
     b[29] = s->cell_load;
     b[30] = (u8)(s->cell_load_fraction > 255U ? 255U : s->cell_load_fraction);
-    b[31] = (u8)((r.state == ROT_VALID ? 1 : 0) | (s->mode == ENGINE_CRANKING ? 2 : 0) |
-                 (s->mode == ENGINE_RUNNING ? 4 : 0) | (s->dfco ? 8 : 0) |
-                 (monitor_trim_enabled() ? 16 : 0) | (s->fan ? 32 : 0) | (s->pump ? 64 : 0) |
-                 (s->launch ? 128 : 0));
-    b[32] = (u8)((s->rev_limited ? 1 : 0) | (s->plan_fuel_cut ? 2 : 0) | (s->plan_spark_cut ? 4 : 0) |
-                 (vehicle.antilag ? 8 : 0) | (ecu.cal.dirty ? 16 : 0) |
-                 (ecu.storage.phase ? 32 : 0) | (ecu.diagnostics.mil_output ? 64 : 0) |
-                 (ecu.cal.staging ? 128 : 0));
+    b[31] = monitor_state(&r);
+    b[32] = monitor_flags();
     /* Low nibble: narrowband band as command 10 byte 93; high nibble: gear. */
     if (ecu.cal.valid && !c[0x600] && in->oxygen.quality == QUALITY_VALID &&
         now - in->stamp <= get16(c + CAL_SENSOR_AGE))
@@ -234,10 +241,8 @@ static void live_frame(u8 version) {
     put16(b + 36, generation);
     put16(b + 38, (u16)(r.losses > 65535UL ? 65535U : r.losses));
     knock_monitor(b + 40, now);
-    if (version < 4) {
-        reply(b, 44);
-        return;
-    }
+    if (version < 4)
+        return 44;
     b[44] = (u8)(iac->target > 255U ? 255U : iac->target);
     b[45] = iac->state;
     b[46] = iac->fault;
@@ -253,19 +258,15 @@ static void live_frame(u8 version) {
     put16(b + 58, first_reason);
     put16(b + 60, resyncs);
     put16(b + 62, overruns);
-    if (version < 5) {
-        reply(b, LIVE_FRAME_V4_BYTES);
-        return;
-    }
+    if (version < 5)
+        return LIVE_FRAME_V4_BYTES;
     b[64] = trip_source;
     b[65] = latch_clears;
     put16(b + 66, coil_timeouts);
     put16(b + 68, injector_clamps);
     put16(b + 70, late);
-    if (version < 6) {
-        reply(b, LIVE_FRAME_V5_BYTES);
-        return;
-    }
+    if (version < 6)
+        return LIVE_FRAME_V5_BYTES;
     put16(b + 72, in->oxygen_mv);
     /* The running fuel model multiplies warm-up, after-start and
        acceleration enrichment on top of the VE cell, so the mixture it aims
@@ -276,7 +277,7 @@ static void live_frame(u8 version) {
         v = (s32)((u32)s->target_afr * 1000000UL / enrichment);
     b[74] = (u8)(v > 255 ? 255 : v);
     b[75] = (u8)(knock_fallback_active() ? 1U : 0U);
-    reply(b, LIVE_FRAME_V6_BYTES);
+    return LIVE_FRAME_V6_BYTES;
 }
 static void execute(void) {
     Protocol *p = &ecu.protocol;
@@ -298,11 +299,34 @@ static void execute(void) {
         return;
     }
     if (cmd == 0x13 && n == 1) {
-        live_frame(3);
+        reply(out, live_frame(out, 3));
         return;
     }
     if (cmd == 0x13 && n == 2 && b[1] >= 4 && b[1] <= 6) {
-        live_frame(b[1]);
+        reply(out, live_frame(out, b[1]));
+        return;
+    }
+    if (cmd == 0x37 && n == 3 && b[1] == 2) {
+        /* The turn itself is the answer; only a refusal gets a reply. */
+        if (!stream_turn(b[2], now))
+            status(0);
+        return;
+    }
+    if (cmd == 0x37 && n == 2 && b[1] <= 1) {
+        if (!b[1]) {
+            stream_stop();
+            status(1);
+        } else if (stream_start(out, now))
+            reply(out, STREAM_START_BYTES);
+        else
+            status(0);
+        return;
+    }
+    if (cmd == 0x36 && n == 2) {
+        ok = (u8)(b[1] == RATE_BASE || b[1] == RATE_39K || b[1] == RATE_62K || b[1] == RATE_125K);
+        if (ok)
+            p->rate_next = b[1]; /* applied once this answer has gone out */
+        status(ok);
         return;
     }
     if (cmd == 0x34 && n == 1) {
@@ -317,7 +341,8 @@ static void execute(void) {
         /* Firmware update, the LRE-B4 path: status 00, then the RAM handler
            owns the line (FWUPDATE.A66). Engine stopped: service_enter
            latches it and inhibits outputs; no calibration job may be open. */
-        if (!ecu.storage.phase && !ecu.cal.staging) {
+        stream_stop();
+        if (!ecu.storage.phase && !ecu.cal.staging && p->rate == RATE_BASE) {
             service_enter(now);
             ok = (u8)(ecu.service && ecu.control.mode == ENGINE_STOPPED && !ecu.rotation.rpm);
         }
@@ -656,15 +681,36 @@ static void job_step(void) {
         return;
     }
 }
-/* Called by the UART receive interrupt when the echo of the previous reply
-   byte returns (single-wire K-line): send the next byte at once instead of
-   waiting for the next foreground pass (~10-20 ms per byte). */
-void protocol_tx_continue(void) SHARED {
+/* Hand a finished reply to the transmitter, as one block. */
+void protocol_flush(void) {
     Protocol *p = &ecu.protocol;
-    if (p->tx_length && p->tx_position < p->tx_length) {
-        hal_uart_send(p->tx[p->tx_position++]);
-        if (p->tx_position == p->tx_length)
-            p->tx_length = 0;
+    u16 i;
+    if (!p->tx_length || !hal_uart_ready())
+        return;
+    for (i = 0; i < p->tx_length; i++) /* not memcpy, see stream_init */
+        fast_ram.tx[i] = p->tx[i];
+    hal_uart_write(fast_ram.tx, p->tx_length);
+    p->tx_length = 0;
+}
+/* A rate change waits for its own acknowledgement to leave. A rate the host
+   does not confirm soon, or stops using, falls back to 19531: whatever
+   happens to the host, a fresh connection finds the ECU there. */
+static void rate_poll(u32 now) {
+    Protocol *p = &ecu.protocol;
+    if (p->tx_length || !hal_uart_ready())
+        return;
+    if (p->rate_next) {
+        p->rate_until = now + RATE_TRIAL_MS;
+    } else if (p->rate != RATE_BASE && (s32)(now - p->rate_until) >= 0) {
+        stream_stop();
+        p->rate_next = RATE_BASE;
+    }
+    if (p->rate_next) {
+        if (p->rate_next != p->rate)
+            hal_uart_rate(p->rate_next);
+        p->rate = p->rate_next;
+        p->rate_next = 0;
+        p->state = 0;
     }
 }
 /* Complete any calibration job at once (host tests and tools). */
@@ -674,39 +720,10 @@ void protocol_poll(u32 now) {
 /* The foreground passes steps=1 only in a pass that has just published a
    plan, else 0: a calibration job then never holds a plan past its age. New
    frames wait in the receive ring until the job has replied. */
-void protocol_service(u32 now, u8 steps) {
+static void receive(u32 now, u8 steps) {
     Protocol *p = &ecu.protocol;
     u8 byte, budget = 32;
     u16 lock;
-    cal_poll(now);
-    if (p->job) {
-        while (steps-- && p->job)
-            job_step();
-        return;
-    }
-    if (p->update && !p->tx_length) {
-        /* The accepted status has gone out; hal_uart_ready also waits for its
-           echo. Give an in-flight IAC off command up to 200 ms. */
-        lock = hal_lock();
-        byte = hal_uart_ready();
-        hal_unlock(lock);
-        if (byte && (!ecu.iac.off_pending || now - p->update_at > 200UL)) {
-            hal_firmware_update();
-            p->update = 0; /* Only reached when the handler cannot start. */
-        }
-        return;
-    }
-    if (p->tx_length) {
-        /* Starts a reply, and resumes it when an echo is missing (timeout). */
-        lock = hal_lock();
-        if (p->tx_length && hal_uart_ready()) {
-            hal_uart_send(p->tx[p->tx_position++]);
-            if (p->tx_position == p->tx_length)
-                p->tx_length = 0;
-        }
-        hal_unlock(lock);
-        return;
-    }
     lock = hal_lock();
     if (p->overflow) {
         p->tail = p->head;
@@ -750,6 +767,7 @@ void protocol_service(u32 now, u8 steps) {
         }
         p->state = 0;
         if (byte == p->checksum) {
+            p->rate_until = now + RATE_SILENCE_MS;
             execute();
             while (steps-- && p->job)
                 job_step();
@@ -757,4 +775,35 @@ void protocol_service(u32 now, u8 steps) {
         }
         p->rejected++;
     }
+}
+void protocol_service(u32 now, u8 steps) {
+    Protocol *p = &ecu.protocol;
+    cal_poll(now);
+    hal_uart_drain();
+    if (p->job) {
+        while (steps-- && p->job)
+            job_step();
+        return;
+    }
+    if (p->update && !p->tx_length) {
+        /* The accepted status has gone out. Give an in-flight IAC off
+           command up to 200 ms. */
+        if (hal_uart_ready() && (!ecu.iac.off_pending || now - p->update_at > 200UL)) {
+            hal_firmware_update();
+            p->update = 0; /* Only reached when the handler cannot start. */
+        }
+        return;
+    }
+    if (p->tx_length) {
+        protocol_flush();
+        return;
+    }
+    rate_poll(now);
+    if (p->head != p->tail || p->state)
+        stream_yield();
+    receive(now, steps);
+    /* A tune save masks interrupts while it erases flash: leave the line
+       quiet until it is done. */
+    if (!p->tx_length && !p->job && !ecu.storage.phase)
+        stream_service(now);
 }

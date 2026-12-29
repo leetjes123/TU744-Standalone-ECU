@@ -90,16 +90,15 @@ def boot(rpm, rotating, scenario='normal', calibration=None, packed_image=None):
             if enabled_at is not None and action_at is None and m.cpu.cycles-enabled_at >= 20000*60:
                 action_at = m.cpu.cycles
                 if scenario == 'tuning':
-                    protocol = ecu + layout['Ecu,protocol']
                     generation = value(cal, 'Calibration', 'generation')
                     payload = bytes([5, 1, 0, 1, 81])
                     packet = bytes([0xaa, len(payload)]) + payload + bytes([(len(payload)+sum(payload)) & 255])
-                    head = value(protocol, 'Protocol', 'head', 1)
-                    assert head == value(protocol, 'Protocol', 'tail', 1)
-                    for byte in packet:
-                        put(m, protocol+layout['Protocol,ring']+head, byte, 1)
-                        head = (head+1) & 127
-                    put(m, protocol+layout['Protocol,head'], head, 1)
+                    for byte in packet:  # as PEC channel 6 stores received bytes
+                        at, control = m.mem.read16(0xfcfa), m.mem.read16(0xfecc)
+                        assert control >> 8 == 3 and control & 255 > 1, hex(control)
+                        m.mem.write8(at, byte)
+                        m.mem.write16(0xfcfa, at+1)
+                        m.mem.write16(0xfecc, control-1)
                 elif scenario == 'watchdog':
                     m.mem.write16(0xff68, m.mem.read16(0xff68) & ~64)  # T6IE
                 elif scenario == 'restart':

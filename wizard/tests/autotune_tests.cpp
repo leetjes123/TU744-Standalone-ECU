@@ -38,6 +38,15 @@ CalBuffer Tune() { CalBuffer c; CHECK(c.loadFromFile(TEST_TUNE_PATH)); CHECK(c.d
 }
 void AutotuneTests() {
     const CalBuffer original=Tune(); CalBuffer proposed;
+    // The live stream: 70 samples a second with one step of sensor noise must
+    // give the same evidence per second as polling did, and no false transients.
+    {
+        AutoTune fast,slow; fast.collecting=slow.collecting=true; MonitorData m=Steady(); m.measuredAfr=15; const uint16_t kpa=m.kpa;
+        for(int i=0;i<700;++i) { m.kpa=uint16_t(kpa+i%2); fast.sample(m,i/70.0f,Wideband()); }
+        for(int i=0;i<175;++i) { m.kpa=uint16_t(kpa+i%2); slow.sample(m,i/17.5f,Wideband()); }
+        CHECK(fast.accepted>100 && Count(fast,R::Transient)==0);
+        CHECK(std::abs(int(fast.accepted)-int(slow.accepted))<=5);
+    }
     std::array<AutoTuneCellProposal,256> detail;
     // 1. Wideband open loop: the old 2 % step reproduces 50 -> 61; Easy gives the full +7 %.
     {

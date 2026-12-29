@@ -181,7 +181,7 @@ void fuel_plan(u32 now, const Rotation *r, const u8 *c, EnginePlan *p) {
             p->dwell_us = crank;
     }
     p->advance10 = (s16)((s16)table2_at(c, 0x100, &at_rpm, &at_load) * 5 - 200);
-    p->advance10 = running_advance(now, r->rpm,
+    p->advance10 = running_advance(now, rotation_half_rpm(r),
                                    (s16)(p->advance10 - (s16)table1(c, 0x510, in->iat.value, 0) * 5), c);
     if (s->mode == ENGINE_CRANKING)
         p->advance10 = (s16)get16(c + CAL_CRANK_ADV);

@@ -63,6 +63,7 @@ void board_knock_crank_seen(void);
 void board_knock_reference(u16 counter, u32 stamp);
 u8 hal_knock_sample(u16 *raw);
 u16 hal_hard_lock(void);
+u8 hal_copy_code(u16 far *to, const u16 huge *from, u16 size);
 void hal_hard_unlock(u16 old);
 void board_schedule(u32 captured);
 void board_schedule_tick(u32 captured, u8 tooth);

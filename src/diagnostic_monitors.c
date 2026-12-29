@@ -85,7 +85,7 @@ static u16 adc_raw(u8 channel, u8 *seen) {
 u8 diagnostic_monitor_enabled(const u8 *cal, u8 event) {
     if (event >= 107U)
         return 0;
-    return (u8)((cal[CAL_DTC_ENABLE + event / 8U] >> (event & 7U)) & 1U);
+    return (u8)((cal[CAL_DTC_ENABLE + (event >> 3)] >> (event & 7U)) & 1U);
 }
 
 u8 diagnostic_monitor_subtype_enabled(const u8 *cal, u8 event, u8 subtype) {
@@ -109,6 +109,8 @@ void diagnostic_monitors_init(DiagnosticMonitors *m) {
     hal_unlock(lock);
     m->initialized = 1;
 }
+
+static const u8 bit_of[8] = {1U, 2U, 4U, 8U, 16U, 32U, 64U, 128U};
 
 static void phase_events(DiagnosticMonitors *m, OemDtcState *events,
                          const u8 *cal, u32 now) {
@@ -195,6 +197,18 @@ static void ingest(DiagnosticMonitors *m, OemDtcState *events, const u8 *cal,
     u16 descriptor;
     if (event >= 107U)
         return;
+    /* A healthy sensor repeats "pass" on every release. Once it has settled
+       (enough passes, nothing stored that this would change) the work below
+       ends in the same state; at 6000 rpm it took a quarter of the control
+       period. oem_dtc_ingest has no action for an unchanged, unasserted
+       descriptor: see dtc_ingest_action. */
+    if (verdict == MONITOR_PASS && m->enabled[event] && !m->fail[event] &&
+        (events->live[event] & 0xEFFFU) == 2U &&
+        m->pass[event] >= (cal[CAL_DTC_PASS_COUNT] ? cal[CAL_DTC_PASS_COUNT] : 3U) &&
+        diagnostic_monitor_enabled(cal, event)) {
+        m->completed[event >> 3] |= bit_of[event & 7U];
+        return;
+    }
     if (!diagnostic_monitor_enabled(cal, event)) {
         ecu.diagnostics.support[event] = 0;
         m->fail[event] = m->pass[event] = 0;
